@@ -137,6 +137,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 #setForm .err{color:var(--down);font-size:13.5px;min-height:1em;margin:0}
 #setForm .btns{display:flex;justify-content:flex-end;gap:8px}
 #setForm .primary{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:700}
+.presets button[aria-pressed=true]{background:color-mix(in srgb,var(--sig) 18%,var(--panel));border-color:var(--sig);color:var(--ink);font-weight:600}
 .upd{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:700}
 .foot{color:var(--mute);font-size:12.5px;padding-block:6px 18px}
 @media(max-width:700px){.hide-s{display:none}.scroll{max-height:70vh;min-height:300px}h1{font-size:21px}}
@@ -256,8 +257,10 @@ const pass=s=>s.price>=F.pmin&&s.price<=F.pmax&&chg(s)>=F.chg&&rvol(s)>=F.rv&&(s
 const PRESETS={pillars:[1,20,10,5,20,1],lowfloat:[1,20,5,2,10,0],midcap:[5,100,4,1.5,500,0],all:[0,1000,-100,0,100000,0]};
 document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const p=PRESETS[b.dataset.p];['fPmin','fPmax','fChg','fRv','fFl'].forEach((id,i)=>$(id).value=p[i]);$('fNews').checked=!!p[5];save();render()});
 ['fPmin','fPmax','fChg','fRv','fFl','fNews'].forEach(id=>$(id).addEventListener('input',()=>{save();render()}));
-function save(){try{localStorage.setItem('tl-f',JSON.stringify(['fPmin','fPmax','fChg','fRv','fFl'].map(i=>$(i).value).concat($('fNews').checked)))}catch(e){}}
+function markPreset(){const cur=['fPmin','fPmax','fChg','fRv','fFl'].map(id=>+$(id).value);const news=$('fNews').checked;document.querySelectorAll('[data-p]').forEach(b=>{const p=PRESETS[b.dataset.p];b.setAttribute('aria-pressed',p.slice(0,5).every((v,i)=>v===cur[i])&&!!p[5]===news)})}
+function save(){markPreset();try{localStorage.setItem('tl-f',JSON.stringify(['fPmin','fPmax','fChg','fRv','fFl'].map(i=>$(i).value).concat($('fNews').checked)))}catch(e){}}
 try{const v=JSON.parse(localStorage.getItem('tl-f'));if(v){['fPmin','fPmax','fChg','fRv','fFl'].forEach((id,i)=>$(id).value=v[i]);$('fNews').checked=v[5]}}catch(e){}
+markPreset();
 
 /* ---------- alerts, sound, voice ---------- */
 const alerts=[];const halts=[];
