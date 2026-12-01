@@ -171,6 +171,15 @@ td.txt{white-space:normal;text-align:left;min-width:200px;line-height:1.35}
 .pv.lc{box-shadow:inset 0 2px 0 var(--lc)}
 #pal{position:fixed;z-index:3000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;box-shadow:0 6px 20px rgba(0,0,0,.3);display:grid;gap:4px;min-width:200px}
 #pal[hidden]{display:none}
+#toasts{position:fixed;right:14px;top:70px;z-index:2500;display:grid;gap:8px;width:min(340px,calc(100vw - 28px));pointer-events:none}
+.toast{pointer-events:auto;display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;align-items:center;padding:10px 12px;border-radius:9px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--tc,var(--sig));box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;animation:tin .18s ease-out}
+.toast:hover{background:var(--panel2)}
+.toast .ts{font:700 19px "JetBrains Mono",monospace;grid-row:span 2}
+.toast .tk{font-weight:700;font-size:13.5px}
+.toast .tm{font-size:12.5px;color:var(--mute);font-family:"JetBrains Mono",monospace}
+.toast .tx2{grid-row:span 2;border:0;background:transparent;min-height:0;padding:2px 6px;color:var(--mute);font-size:16px}
+@keyframes tin{from{transform:translateX(30px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.toast{animation:none}}
 #pal b{font-size:12.5px;color:var(--mute);font-weight:500;padding:0 4px 2px}
 #pal button{display:flex;align-items:center;gap:9px;border:0;background:transparent;min-height:30px;text-align:left;padding:3px 8px}
 #pal button:hover,#pal button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
@@ -237,6 +246,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <div class="foot wrap"><span>Drag a panel's tab to move it, or onto another panel's edge to dock it. The <b>⧉</b> button on a panel pops it out into its own window for another monitor.</span><span class="grow"></span><span id="ver"></span></div>
 <span id="probe"></span>
 <div id="pal" hidden></div>
+<div id="toasts" aria-live="polite"></div>
 
 <dialog id="setDlg"><form id="setForm" method="dialog">
   <h3>Settings</h3>
@@ -338,9 +348,25 @@ function onAlert(a){
   a.t=new Date(a.t);a.fresh=true;
   alerts.unshift(a);if(alerts.length>500)alerts.pop();
   const s=bySym[a.sym];
-  if(isMain&&((s&&pass(s))||a.type==='halt'||a.type==='res')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase())}
+  if(isMain&&((s&&pass(s))||a.type==='halt'||a.type==='res')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice)showToast(a)}
 }
-$('sndBtn').onclick=e=>{snd=!snd;e.target.setAttribute('aria-pressed',snd);e.target.textContent=snd?'Sound on':'Sound off';if(snd){try{ac=ac||new AudioContext();ac.resume()}catch(_){}beep('hod')}};
+/* ---------- alert pop-ups: so a sound always shows which stock it was ---------- */
+const TCOL={hod:'var(--sig)',run:'var(--up)',halt:'var(--down)',res:'var(--ink)'};
+let titleT=null;const baseTitle=document.title;
+function showToast(a){
+  const box=$('toasts'),lab=LABEL[a.type]+(a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'%':'');
+  const t=document.createElement('div');t.className='toast';t.style.setProperty('--tc',TCOL[a.type]||'var(--sig)');
+  t.innerHTML=`<span class="ts">${esc(a.sym)}</span><span class="tk">${esc(lab)}</span><button class="tx2" title="Dismiss">×</button><span class="tm">${fmtP(a.price)} · ${pct(a.chg||0)} · ${timeStr(a.t)}</span>`;
+  t.title='Click to open '+a.sym+' in your red linked panels';
+  t.onclick=e=>{if(!e.target.closest('.tx2'))select(a.sym,'red');t.remove()};
+  box.prepend(t);while(box.children.length>5)box.lastChild.remove();
+  setTimeout(()=>t.remove(),12000);
+  // the browser tab title shows it too, for when Tapeline is behind other windows
+  document.title=`● ${a.sym} ${lab} | Tapeline`;clearTimeout(titleT);titleT=setTimeout(()=>document.title=baseTitle,15000);
+  // and a desktop notification when Tapeline isn't the window in front
+  try{if(document.hidden&&window.Notification&&Notification.permission==='granted'){const n=new Notification(`${a.sym}: ${lab}`,{body:`${fmtP(a.price)}  ${pct(a.chg||0)}`,tag:'tl-'+a.sym,silent:true});n.onclick=()=>{window.focus();select(a.sym,'red');n.close()}}}catch(e){}
+}
+$('sndBtn').onclick=e=>{snd=!snd;e.target.setAttribute('aria-pressed',snd);e.target.textContent=snd?'Sound on':'Sound off';if(snd){try{ac=ac||new AudioContext();ac.resume()}catch(_){}beep('hod');try{if(window.Notification&&Notification.permission==='default')Notification.requestPermission()}catch(_){}}};
 $('voiceBtn').onclick=e=>{voice=!voice;e.target.setAttribute('aria-pressed',voice);e.target.textContent=voice?'Voice on':'Voice off';if(voice)say('Voice alerts on')};
 let paused=false;$('pauseBtn').onclick=e=>{paused=!paused;e.target.setAttribute('aria-pressed',paused);e.target.textContent=paused?'Resume':'Pause'};
 
