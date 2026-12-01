@@ -156,6 +156,10 @@ td.txt{white-space:normal;text-align:left;min-width:200px;line-height:1.35}
 /* chart panel */
 .ctl{display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:6px 8px;font-size:12.5px;color:var(--mute);flex:none;border-bottom:1px solid var(--line)}
 .ctl button{min-height:28px;padding:2px 8px;font-size:13px}
+.tfs{display:inline-flex;gap:0}
+.tfs button{border-radius:0;margin-left:-1px;padding:2px 7px}
+.tfs button:first-child{border-radius:6px 0 0 6px;margin-left:0}
+.tfs button:last-child{border-radius:0 6px 6px 0}
 .symIn{width:92px;font:600 14px "JetBrains Mono",monospace;text-transform:uppercase;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-height:28px}
 .lnk[aria-pressed=true]{background:color-mix(in srgb,var(--sig) 18%,var(--panel));border-color:var(--sig);color:var(--ink)}
 .cbox{position:relative;flex:1;min-height:140px}
@@ -245,6 +249,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <label class="f">FMP API key<input type="password" id="sFmp" autocomplete="off"></label>
   </fieldset>
   <div class="row2"><label class="f">Track stocks from $<input type="number" id="sMin" step="0.1" min="0"></label><label class="f">up to $<input type="number" id="sMax" step="1" min="1"></label></div>
+  <label class="f">"Running up" alert every time a stock climbs another (%)<input type="number" id="sRun" step="1" min="1" max="50"></label>
   <p class="help" id="sStatus"></p>
   <p class="err" id="sErr"></p>
   <div class="btns"><button type="button" id="sCancel">Cancel</button><button type="submit" class="primary" id="sSave">Save and connect</button></div>
@@ -324,7 +329,7 @@ let paused=false;$('pauseBtn').onclick=e=>{paused=!paused;e.target.setAttribute(
 const COLS={
  time:['Time (UK)','l',a=>timeStr(a.t)],
  sym:['Symbol','l',s=>`<span class="sym">${esc(s.sym)}</span>`],
- alert:['Alert','l',a=>`<span class="tag ${a.type}">${LABEL[a.type]}</span>`],
+ alert:['Alert','l',a=>`<span class="tag ${a.type}">${LABEL[a.type]}${a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'%':''}</span>`],
  price:['Price','n',s=>fmtP(s.price)],
  chg:['% chg','n',s=>`<span class="${chg(s)>=0?'up':'down'}">${pct(chg(s))}</span>`],
  gap:['Gap','n',s=>`<span class="${gapPct(s)>=0?'up':'down'}">${pct(gapPct(s))}</span>`],
@@ -417,15 +422,15 @@ const DEF_IND=Object.assign({vwap:true,e9:true,e20:true,e200:false,vol:true,macd
 const cssCol=v=>{const p=$('probe');p.style.color=`var(${v})`;return getComputedStyle(p).color};
 const alpha=(c,a)=>c.replace('rgb(','rgba(').replace(')',','+a+')');
 const etOff=(new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'}))-new Date(new Date().toLocaleString('en-US',{timeZone:'UTC'})))/1000;
-function seriesFor(sym,tf){
-  const src=chartBars[sym]||[],out=[];
-  for(const b of src){const t=Math.floor(b.time/tf)*tf+ukOff;const o=out[out.length-1];
-    if(o&&o.time===t){o.high=Math.max(o.high,b.high);o.low=Math.min(o.low,b.low);o.close=b.close;o.volume+=b.volume}else out.push({time:t,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})}
-  let pv=0,vv=0;const up=cssCol('--up'),dn=cssCol('--down');
+function seriesFor(sym,T){
+  const raw=candlesFor(sym,T)||[],out=raw.map(b=>Object.assign({},b,{time:b.time+ukOff}));
+  let pv=0,vv=0,vDay=null;const up=cssCol('--up'),dn=cssCol('--down');
   const ema=n=>{let a=null;const k=2/(n+1);return v=>a=a==null?v:a+(v-a)*k};
   const E9=ema(9),E20=ema(20),E200=ema(200),E12=ema(12),E26=ema(26),SIG=ema(9);
   const vol=[],vw=[],e9=[],e20=[],e200=[],mh=[],ml=[],ms=[];let prevH=0;
-  for(const b of out){const t=b.time;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;
+  for(const b of out){const t=b.time;
+    const day=etMid(t-ukOff);if(day!==vDay){vDay=day;pv=0;vv=0}   // VWAP restarts each trading day
+    pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;
     vol.push({time:t,value:b.volume,color:alpha(b.close>=b.open?up:dn,.45)});
     vw.push({time:t,value:vv?pv/vv:b.close});e9.push({time:t,value:E9(b.close)});e20.push({time:t,value:E20(b.close)});e200.push({time:t,value:E200(b.close)});
     const m=E12(b.close)-E26(b.close),sg=SIG(m),h=m-sg;
@@ -434,14 +439,45 @@ function seriesFor(sym,tf){
   // session shading: premarket blue, after hours purple, regular session clear
   const kind=b=>{const mm=Math.floor((((b.time-ukOff+etOff)%86400)+86400)%86400/60);return mm>=570&&mm<960?'reg':mm<570?'pre':'post'};
   const pre=[],post=[];
-  for(const b of out){const k=kind(b);pre.push(k==='pre'?{time:b.time,value:1}:{time:b.time});post.push(k==='post'?{time:b.time,value:1}:{time:b.time})}
+  if(T.s<14400)for(const b of out){const k=kind(b);pre.push(k==='pre'?{time:b.time,value:1}:{time:b.time});post.push(k==='post'?{time:b.time,value:1}:{time:b.time})}
   return{c:out,vol,vw,e9,e20,e200,mh,ml,ms,pre,post};
+}
+const TFS=[{k:'10',l:'10s',s:10},{k:'60',l:'1m',s:60},{k:'300',l:'5m',s:300},{k:'900',l:'15m',s:900,h:'15Min'},{k:'3600',l:'1h',s:3600,h:'1Hour'},{k:'14400',l:'4h',s:14400,h:'4Hour'},{k:'D',l:'1D',s:86400,h:'1Day'},{k:'W',l:'1W',s:604800,h:'1Week'}];
+const TF=k=>TFS.find(t=>t.k===String(k))||TFS[1];
+const histBars={},histAsked={};
+const etMid=t=>t-(((t+etOff)%86400)+86400)%86400;
+// which candle of timeframe T a live bar at time t belongs to (raw UTC seconds)
+function bucketOf(T,t,last){
+  if(T.k==='D')return etMid(t);
+  if(T.k==='W'){const m=etMid(t),dow=new Date((m+etOff)*1000).getUTCDay();return m-((dow+6)%7)*86400}
+  return last?last.time+Math.floor((t-last.time)/T.s)*T.s:Math.floor(t/T.s)*T.s;
+}
+// candles for a symbol at a timeframe, in raw UTC seconds
+function candlesFor(sym,T){
+  const out=[];
+  if(!T.h){
+    for(const b of chartBars[sym]||[]){const t=Math.floor(b.time/T.s)*T.s;const o=out[out.length-1];
+      if(o&&o.time===t){o.high=Math.max(o.high,b.high);o.low=Math.min(o.low,b.low);o.close=b.close;o.volume+=b.volume}else out.push({time:t,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})}
+    return out;
+  }
+  const h=histBars[sym+'|'+T.h];if(!h)return null;
+  for(const b of h.bars)out.push(Object.assign({},b));
+  // keep the latest candle moving with live trades since the history was fetched
+  const since=h.at/1000-10;
+  for(const b of chartBars[sym]||[]){
+    if(b.time<since)continue;
+    const last=out[out.length-1];if(last&&b.time<last.time)continue;
+    const t=bucketOf(T,b.time,last);
+    if(last&&t===last.time){last.high=Math.max(last.high,b.high);last.low=Math.min(last.low,b.low);last.close=b.close;last.volume+=b.volume}
+    else if(!last||t>last.time)out.push({time:t,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume});
+  }
+  return out;
 }
 const fmtSpan=sec=>{sec=Math.round(sec);const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s2=sec%60;return h?`${h}h ${m}m`:m?`${m}m${s2?' '+s2+'s':''}`:`${s2}s`};
 
 class ChartView{
   constructor(){this.kind='chart';
-    this.el=el('pv',`<div class="ctl"><input class="symIn" maxlength="10" spellcheck="false" autocomplete="off" placeholder="Symbol" title="Type a symbol and press Enter to keep this chart on that stock"><button class="lnk" title="Linked: this chart follows whatever you click in the scanner. Turn it off (or type a symbol) to keep this chart on one stock.">Link</button><button data-tf="10">10s</button><button data-tf="60">1m</button><button data-tf="300">5m</button><span class="grow"></span><span class="menuWrap"><button class="indBtn" aria-expanded="false">Indicators</button><div class="indMenu" hidden>
+    this.el=el('pv',`<div class="ctl"><input class="symIn" maxlength="10" spellcheck="false" autocomplete="off" placeholder="Symbol" title="Type a symbol and press Enter to keep this chart on that stock"><button class="lnk" title="Linked: this chart follows whatever you click in the scanner. Turn it off (or type a symbol) to keep this chart on one stock.">Link</button><span class="tfs"></span><span class="grow"></span><span class="menuWrap"><button class="indBtn" aria-expanded="false">Indicators</button><div class="indMenu" hidden>
 <label><input type="checkbox" value="vwap"><i style="background:#d4a017"></i>VWAP</label>
 <label><input type="checkbox" value="e9"><i style="background:#3d7eff"></i>9 EMA</label>
 <label><input type="checkbox" value="e20"><i style="background:#9aa0a6"></i>20 EMA</label>
@@ -455,7 +491,8 @@ class ChartView{
     inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const v=inp.value.trim().toUpperCase().replace(/[^A-Z0-9.\-]/g,'');if(v){this.pin=v;this.link=false}else this.link=true;inp.blur();this.changed()}else if(e.key==='Escape'){inp.value=this.sym()||'';inp.blur()}});
     inp.addEventListener('blur',()=>inp.value=this.sym()||'');
     this.q('.lnk').onclick=()=>{this.link=!this.link;if(!this.link)this.pin=selSym||this.pin;this.changed()};
-    this.el.querySelectorAll('[data-tf]').forEach(b=>b.onclick=()=>{this.tf=+b.dataset.tf;this.changed()});
+    this.q('.tfs').innerHTML=TFS.map(t=>`<button data-tf="${t.k}" title="${t.l} candles">${t.l}</button>`).join('');
+    this.el.querySelectorAll('[data-tf]').forEach(b=>b.onclick=()=>{this.tf=b.dataset.tf;this.changed()});
     const menu=this.q('.indMenu');
     this.q('.indBtn').onclick=e=>{e.stopPropagation();menu.hidden=!menu.hidden;this.q('.indBtn').setAttribute('aria-expanded',!menu.hidden)};
     document.addEventListener('click',this.docClick=e=>{if(!this.el.contains(e.target)||!e.target.closest('.menuWrap'))menu.hidden=true});
@@ -463,14 +500,14 @@ class ChartView{
     this.q('.autoBtn').onclick=()=>this.fit();
     this.hookMeasure();
   }
-  init(p,api){this.api=api;this.link=p.link!==false;this.pin=p.sym||null;this.tf=[10,60,300].includes(p.tf)?p.tf:60;this.ind=Object.assign({},DEF_IND,p.ind||{});this.syncCtl();this.update()}
+  init(p,api){this.api=api;this.link=p.link!==false;this.pin=p.sym||null;this.tf=TF(p.tf==null?60:p.tf).k;this.ind=Object.assign({},DEF_IND,p.ind||{});this.syncCtl();this.update()}
   sym(){return this.link?selSym:this.pin}
   persist(){if(this.api){this.api.updateParameters({link:this.link,sym:this.pin,tf:this.tf,ind:this.ind});saveLayout()}}
   changed(){this.syncCtl();this.persist();syncSubs();this.key='';this.update()}
   syncCtl(){
     const s=this.sym();if(document.activeElement!==this.q('.symIn'))this.q('.symIn').value=s||'';
     const l=this.q('.lnk');l.setAttribute('aria-pressed',this.link);l.textContent=this.link?'Linked':'Link';
-    this.el.querySelectorAll('[data-tf]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.tf===this.tf));
+    this.el.querySelectorAll('[data-tf]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tf===this.tf));
     this.el.querySelectorAll('.indMenu input').forEach(c=>c.checked=!!this.ind[c.value]);
     if(this.api)this.api.setTitle(s?(this.link?s:s+' (pinned)'):'Chart');
   }
@@ -520,9 +557,9 @@ class ChartView{
     let i=c.length-1;if(this.hover!=null){const j=c.findIndex(b=>b.time===this.hover);if(j>=0)i=j}
     const b=c[i],ch=(b.close/b.open-1)*100,col=b.close>=b.open?'var(--up)':'var(--down)';
     const v=k=>d[k][i]?fmtP(d[k][i].value):'–';
-    const tfl=this.tf===10?'10s':this.tf===60?'1m':'5m';
+    const tfl=TF(this.tf).l;
     let h=`<b>${esc(this.sym()||'')}</b> ${tfl} <span style="color:${col}">O ${fmtP(b.open)} H ${fmtP(b.high)} L ${fmtP(b.low)} C ${fmtP(b.close)} ${ch>=0?'+':''}${ch.toFixed(2)}%</span> Vol ${fmtVol(b.volume)}`;
-    const parts=[];for(const k of ['vwap','e9','e20','e200'])if(this.ind[k])parts.push(`<span style="color:${IND_DEF[k][1]}">${IND_DEF[k][0]} ${v(k==='vwap'?'vw':k)}</span>`);
+    const parts=[];for(const k of ['vwap','e9','e20','e200'])if(this.ind[k]&&!(k==='vwap'&&TF(this.tf).s>=86400))parts.push(`<span style="color:${IND_DEF[k][1]}">${IND_DEF[k][0]} ${v(k==='vwap'?'vw':k)}</span>`);
     if(parts.length)h+='<br>'+parts.join(' ');
     if(this.ind.macd&&d.ml[i])h+=`<br><span style="color:var(--mute)">MACD</span> <span style="color:#3d7eff">${d.ml[i].value.toFixed(4)}</span> <span style="color:#ff7a2f">${d.ms[i].value.toFixed(4)}</span> <span style="color:${d.mh[i].value>=0?'var(--up)':'var(--down)'}">${d.mh[i].value.toFixed(4)}</span>`;
     this.legend.innerHTML=h;
@@ -530,19 +567,26 @@ class ChartView{
   fit(){
     if(!this.chart||!this.lastD)return;
     this.cS.priceScale().applyOptions({autoScale:true});if(this.mL)this.mL.priceScale().applyOptions({autoScale:true});
-    const n=this.lastD.c.length;this.chart.timeScale().setVisibleLogicalRange({from:n-(this.tf===300?60:90),to:n+3});
+    const n=this.lastD.c.length,T=TF(this.tf);this.chart.timeScale().setVisibleLogicalRange({from:n-(T.s>=86400?130:T.s>=300?70:90),to:n+3});
   }
   update(){
     const sym=this.sym();this.syncCtl();
     if(!sym){this.msg('Click a stock in the scanner, or type a symbol above.');return}
-    if(!chartBars[sym]){this.msg('Loading '+sym+'...');return}
-    if(!chartBars[sym].length){this.msg('No candles for '+sym+' yet today.');return}
+    const T=TF(this.tf);
+    if(T.h){const hk=sym+'|'+T.h;
+      if(!histBars[hk]){if(!histAsked[hk]||Date.now()-histAsked[hk]>15000){histAsked[hk]=Date.now();send({type:'hist',sym,tf:T.h})}this.msg('Loading '+T.l+' candles for '+sym+'...');return}
+      if(!histBars[hk].bars.length&&!(chartBars[sym]||[]).length){this.msg('No '+T.l+' candles for '+sym+'.');return}
+    }else{
+      if(!chartBars[sym]){this.msg('Loading '+sym+'...');return}
+      if(!chartBars[sym].length){this.msg('No candles for '+sym+' yet today.');return}
+    }
     this.msg('');
     if(!this.chart&&!this.initChart())return;
-    const s=getRow(sym),d=seriesFor(sym,this.tf),key=sym+'|'+this.tf;this.lastD=d;
+    const s=getRow(sym),d=seriesFor(sym,T),key=sym+'|'+this.tf;this.lastD=d;
     if(key!==this.key){
       if(!this.key.startsWith(sym+'|'))this.clearMeasure();
-      this.chart.timeScale().applyOptions({secondsVisible:this.tf===10});
+      this.chart.timeScale().applyOptions({secondsVisible:T.s===10,timeVisible:T.s<86400});
+      this.vwS.applyOptions({visible:this.ind.vwap&&T.s<86400});
       const pc=alpha(cssCol('--pre'),.09),oc=alpha(cssCol('--post'),.09);this.preS.applyOptions({topColor:pc,bottomColor:pc});this.postS.applyOptions({topColor:oc,bottomColor:oc});
       this.preS.setData(d.pre);this.postS.setData(d.post);this.cS.setData(d.c);this.vS.setData(d.vol);this.vwS.setData(d.vw);this.e9S.setData(d.e9);this.e20S.setData(d.e20);this.e200S.setData(d.e200);
       if(this.mH){this.mH.setData(d.mh);this.mL.setData(d.ml);this.mSg.setData(d.ms)}
@@ -573,7 +617,7 @@ class ChartView{
     const Lx=Math.min(x1,x2),T=Math.min(y1,y2),Wd=Math.max(1,Math.abs(x2-x1)),H=Math.max(1,Math.abs(y2-y1));
     const cw=this.box.clientWidth,lx=Math.min(Math.max(4,Lx+Wd/2-80),cw-170),ly=up?Math.max(4,T-62):Math.min(this.box.clientHeight-60,T+H+6);
     m.innerHTML=`<div class="mbox" style="left:${Lx}px;top:${T}px;width:${Wd}px;height:${H}px;border-color:${col};background:${alpha(col,.14)}"></div>
-  <div class="lbl" style="left:${lx}px;top:${ly}px;background:${col}">${dP>=0?'+':''}${pc.toFixed(2)}%  ${dP>=0?'+':'−'}$${Math.abs(dP).toFixed(a.pr<1?4:2)}<span>${fmtP(a.pr)} → ${fmtP(b.pr)}</span><span>${Math.abs(bars)} candles · ${fmtSpan(Math.abs(bars)*this.tf)} · vol ${fmtVol(vol)}</span></div>`;
+  <div class="lbl" style="left:${lx}px;top:${ly}px;background:${col}">${dP>=0?'+':''}${pc.toFixed(2)}%  ${dP>=0?'+':'−'}$${Math.abs(dP).toFixed(a.pr<1?4:2)}<span>${fmtP(a.pr)} → ${fmtP(b.pr)}</span><span>${Math.abs(bars)} candles · ${TF(this.tf).s>=86400?Math.abs(bars)+' '+(TF(this.tf).k==='W'?'weeks':'days'):fmtSpan(Math.abs(bars)*TF(this.tf).s)} · vol ${fmtVol(vol)}</span></div>`;
   }
   hookMeasure(){
     const box=this.box;
@@ -767,6 +811,7 @@ function connect(){
     else if(m.type==='alert')onAlert(m.a)
     else if(m.type==='halt'){m.h.t=new Date(m.h.t);halts.unshift(m.h);if(halts.length>100)halts.pop()}
     else if(m.type==='reset'){location.reload()}
+    else if(m.type==='hist'){histBars[m.sym+'|'+m.tf]={at:m.at,bars:m.bars};views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym&&TF(v.tf).h===m.tf){v.key='';v.update()}})}
     else if(m.type==='bars'){chartBars[m.sym]=m.bars;if(m.row)rowCache[m.sym]=m.row;views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym){v.key='';v.update()}else if(v.kind==='details')v.update()})}};
   ws.onclose=()=>{$('dot').style.background='var(--down)';$('feedName').textContent='Disconnected, retrying...';subs=new Set();setTimeout(connect,Math.min(10000,1000*2**retry++))};
 }
@@ -789,7 +834,7 @@ $('setBtn').onclick=async()=>{
     $('sKey').value='';$('sKey').placeholder=st.hasAlpaca?'Saved ('+st.keyHint+'). Leave blank to keep':'e.g. PKXXXXXXXXXXXXXXXX';
     $('sSecret').value='';$('sSecret').placeholder=st.hasAlpaca?'Saved. Leave blank to keep':'';
     $('sFmp').value='';$('sFmp').placeholder=st.hasFmp?'Saved. Leave blank to keep':'';
-    $('sPaper').checked=st.paper;$('sMin').value=st.minPrice;$('sMax').value=st.maxPrice;
+    $('sPaper').checked=st.paper;$('sMin').value=st.minPrice;$('sMax').value=st.maxPrice;$('sRun').value=st.runStep||5;
     $('sStatus').textContent=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'&&st.floatStatus?' · Float: '+st.floatStatus:'');
   }catch(e){$('sErr').textContent='Could not reach the Tapeline app. Is its window still open?'}
   syncKeyBox();$('setDlg').showModal();
@@ -798,7 +843,7 @@ $('sCancel').onclick=()=>$('setDlg').close();
 $('setForm').onsubmit=async e=>{
   e.preventDefault();$('sErr').textContent='';$('sSave').disabled=true;$('sSave').textContent='Connecting...';
   const v=srcVal();
-  try{const rr=await api('POST',{feed:v==='demo'?'demo':'alpaca',alpacaFeed:v==='demo'?undefined:v,alpacaKey:$('sKey').value,alpacaSecret:$('sSecret').value,paper:$('sPaper').checked,fmpKey:$('sFmp').value,minPrice:$('sMin').value,maxPrice:$('sMax').value});
+  try{const rr=await api('POST',{feed:v==='demo'?'demo':'alpaca',alpacaFeed:v==='demo'?undefined:v,alpacaKey:$('sKey').value,alpacaSecret:$('sSecret').value,paper:$('sPaper').checked,fmpKey:$('sFmp').value,minPrice:$('sMin').value,maxPrice:$('sMax').value,runStep:$('sRun').value});
     $('setDlg').close();if(rr.restart)$('feedName').textContent=v==='demo'?'Starting demo...':'Connecting to Alpaca, loading stock list (1 to 2 minutes)...';
   }catch(err){$('sErr').textContent=err.message}
   $('sSave').disabled=false;$('sSave').textContent='Save and connect';

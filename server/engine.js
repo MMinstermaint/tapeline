@@ -48,7 +48,7 @@ class Engine extends EventEmitter {
     this.now = Date.now();
     this.alerts = [];
     this.halts = [];
-    this.opts = Object.assign({ hodMinChg: 5, runPct: 5, throttleMs: 30000 }, opts);
+    this.opts = Object.assign({ hodMinChg: 5, runStep: 5, throttleMs: 30000 }, opts);
   }
 
   // Reference data: prev close, average daily volume, float, plus any day state from a snapshot
@@ -56,7 +56,7 @@ class Engine extends EventEmitter {
     let s = this.S.get(sym);
     if (!s) {
       s = { sym, prev: null, open: null, price: null, hod: null, lod: null, vol: 0, avg: null, float: null,
-            news: null, halted: false, bars: [], c5: 0, lastAlert: 0, runArmed: true };
+            news: null, halted: false, bars: [], c5: 0, lastAlert: 0, runBase: null };
       this.S.set(sym, s);
     }
     for (const k of Object.keys(ref)) if (ref[k] != null) s[k] = ref[k];
@@ -99,8 +99,15 @@ class Engine extends EventEmitter {
       s.hod = price;
       if (prevHod != null && chg >= this.opts.hodMinChg) this.alert(s, 'hod');
     }
-    if (s.c5 >= this.opts.runPct && s.runArmed) { s.runArmed = false; this.alert(s, 'run'); }
-    if (s.c5 < this.opts.runPct * 0.6) s.runArmed = true;
+    // running up: an alert each time the price climbs another runStep % from its latest low
+    // (or from the price at the last running-up alert)
+    if (s.runBase == null || price < s.runBase) s.runBase = price;
+    const step = this.opts.runStep;
+    if (step > 0 && price >= s.runBase * (1 + step / 100)) {
+      const gain = (price / s.runBase - 1) * 100;
+      s.runBase = price;
+      this.alert(s, 'run', true, { gain });
+    }
   }
 
   halt(sym, halted, code, ts) {
@@ -124,11 +131,12 @@ class Engine extends EventEmitter {
     }
   }
 
-  alert(s, type, force) {
+  alert(s, type, force, extra) {
     if (!force && this.now - s.lastAlert < this.opts.throttleMs) return;
     if (!force) s.lastAlert = this.now;
     const a = { id: this.now + '-' + s.sym + '-' + type, t: this.now, type, sym: s.sym, price: s.price,
       chg: s.prev ? (s.price / s.prev - 1) * 100 : 0, c5: s.c5, vol: s.vol, rv: this.rvol(s), float: s.float, news: s.news };
+    if (extra) Object.assign(a, extra);
     this.alerts.unshift(a);
     if (this.alerts.length > 500) this.alerts.pop();
     this.emit('alert', a);

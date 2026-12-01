@@ -211,6 +211,19 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
       } while (token && ++pages < 5);
       return out;
     },
+    // 15 min, 1 hour, 4 hour, daily and weekly candles, as far back as is useful for each
+    historyTf: async (sym, tf) => {
+      const days = { '15Min': 30, '1Hour': 120, '4Hour': 365, '1Day': 1460, '1Week': 3650 }[tf];
+      if (!days) return [];
+      const start = new Date(Date.now() - days * 864e5).toISOString();
+      let token = '', out = [], pages = 0;
+      do {
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${encodeURIComponent(sym)}&timeframe=${tf}&start=${start}&limit=10000&adjustment=split&feed=${feed}&sort=asc${token ? '&page_token=' + token : ''}`);
+        for (const b of ((j.bars || {})[sym] || [])) out.push({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v });
+        token = j.next_page_token;
+      } while (token && ++pages < 5);
+      return out;
+    },
     stop: () => { ctl.stopped = true; for (const w of ctl.sockets) { try { w.close(); } catch {} } } };
 }
 

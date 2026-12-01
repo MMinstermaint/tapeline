@@ -42,18 +42,18 @@ const PORT = +env.PORT || 8080;
 
 const DEFAULTS = { feed: env.FEED === 'alpaca' ? 'alpaca' : 'demo', alpacaKey: env.ALPACA_KEY || '', alpacaSecret: env.ALPACA_SECRET || '',
   alpacaFeed: (env.ALPACA_FEED || 'sip').toLowerCase(), paper: (env.ALPACA_PAPER || 'true') !== 'false', fmpKey: env.FMP_KEY || '',
-  minPrice: +env.MIN_PRICE || 0.5, maxPrice: +env.MAX_PRICE || 100 };
+  minPrice: +env.MIN_PRICE || 0.5, maxPrice: +env.MAX_PRICE || 100, runStep: 5 };
 let settings = { ...DEFAULTS };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile, 'utf8'))); } catch {}
 const saveSettings = () => fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
-const publicSettings = () => ({ feed: settings.feed, alpacaFeed: settings.alpacaFeed, paper: settings.paper, minPrice: settings.minPrice, maxPrice: settings.maxPrice,
+const publicSettings = () => ({ feed: settings.feed, alpacaFeed: settings.alpacaFeed, paper: settings.paper, minPrice: settings.minPrice, maxPrice: settings.maxPrice, runStep: settings.runStep,
   hasAlpaca: !!(settings.alpacaKey && settings.alpacaSecret), keyHint: settings.alpacaKey ? '••••' + settings.alpacaKey.slice(-4) : '', hasFmp: !!settings.fmpKey });
 
 let status = '';
 const logFile = path.join(dataDir, 'tapeline.log');
 try { if (fs.statSync(logFile).size > 2e6) fs.unlinkSync(logFile); } catch {}
 const log = msg => { status = msg; const line = new Date().toLocaleTimeString('en-GB') + '  ' + msg; console.log(line); try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + line + '\n'); } catch {} };
-const engine = new Engine();
+const engine = new Engine({ runStep: settings.runStep });
 let feed = { name: 'Starting...', clock: () => Date.now(), stop() {} };
 let generation = 0;
 
@@ -109,6 +109,7 @@ const server = http.createServer(async (req, res) => {
       for (const k of ['alpacaKey', 'alpacaSecret', 'fmpKey']) if (typeof body[k] === 'string' && body[k].trim()) settings[k] = body[k].trim();
       if (body.clearKeys) { settings.alpacaKey = ''; settings.alpacaSecret = ''; }
       for (const k of ['minPrice', 'maxPrice']) if (isFinite(+body[k]) && +body[k] >= 0 && body[k] !== '') settings[k] = +body[k];
+      if (body.runStep !== '' && body.runStep != null && +body.runStep >= 1 && +body.runStep <= 50) { settings.runStep = +body.runStep; engine.opts.runStep = settings.runStep; }
       if (settings.feed === 'alpaca' && !(settings.alpacaKey && settings.alpacaSecret)) return json(res, 400, { error: 'Enter your Alpaca key and secret first.' });
       saveSettings();
       const restart = feedKey() !== before;
@@ -150,6 +151,10 @@ wss.on('connection', ws => {
     if (m.type === 'charts' && Array.isArray(m.syms)) {
       ws.charts = new Set(m.syms.filter(x => typeof x === 'string').slice(0, 24));
     }
+    // longer timeframes (15 min to 1 week): candles straight from the data provider
+    if (m.type === 'hist' && typeof m.sym === 'string' && HIST_TF[m.tf]) {
+      histBars(m.sym, m.tf).then(h => send(ws, { type: 'hist', sym: m.sym, tf: m.tf, at: h.at, bars: h.bars }));
+    }
     if (m.type === 'chart' && typeof m.sym === 'string') {
       if (ws.charts.size < 24) ws.charts.add(m.sym);
       chartBars(m.sym).then(bars => {
@@ -173,6 +178,38 @@ async function chartBars(sym) {
   const first = live.length ? live[0].time : Infinity;
   const firstMin = Math.floor(first / 60) * 60;
   return h.bars.filter(b => b.time < firstMin).concat(live);
+}
+const HIST_TF = { '15Min': 900, '1Hour': 3600, '4Hour': 14400, '1Day': 86400, '1Week': 604800 };
+const tfCache = new Map();
+async function histBars(sym, tf) {
+  const key = sym + '|' + tf, maxAge = HIST_TF[tf] >= 86400 ? 30 * 60e3 : 5 * 60e3;
+  let h = tfCache.get(key);
+  if (h && Date.now() - h.at < maxAge) return h;
+  try {
+    const bars = feed.historyTf ? await feed.historyTf(sym, tf) : demoHistory(sym, tf);
+    const s0 = engine.S.get(sym), first = s0 && s0.bars.length ? s0.bars[0].time * 1000 : feed.clock();
+    h = { at: feed.historyTf ? Date.now() : first, bars }; tfCache.set(key, h);
+  } catch (e) { log(`Chart history (${tf}) for ${sym} failed: ${e.message}`); h = h || { at: Date.now(), bars: [] }; }
+  return h;
+}
+// demo mode: made-up older candles that end where today's simulated trading begins
+function demoHistory(sym, tf) {
+  const s = engine.S.get(sym), sec = HIST_TF[tf];
+  if (!s) return [];
+  const first = s.bars.length ? s.bars[0].time : Math.floor(feed.clock() / 1000);
+  const etOff = (new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })) - new Date(new Date().toLocaleString('en-US', { timeZone: 'UTC' }))) / 1000;
+  const etMid = t => t - (((t + etOff) % 86400) + 86400) % 86400;
+  let seed = [...sym].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const vol = 0.035 * Math.sqrt(sec / 86400), out = [];
+  let close = s.prev, t = sec >= 86400 ? etMid(first) - (sec === 604800 ? 7 * 86400 : 86400) : Math.floor(first / sec) * sec - sec;
+  for (let i = 0; i < 260 && close > 0.05; i++) {
+    const open = close * (1 + (rnd() - 0.5) * vol * 2);
+    const hi = Math.max(open, close) * (1 + rnd() * vol), lo = Math.min(open, close) * (1 - rnd() * vol);
+    out.push({ time: t, open, high: hi, low: lo, close, volume: Math.round((s.avg || 1e6) * (sec / 86400) * (0.4 + rnd())) });
+    close = open; t -= sec;
+  }
+  return out.reverse();
 }
 engine.on('alert', a => { for (const ws of wss.clients) send(ws, { type: 'alert', a }); });
 engine.on('halt', h => { for (const ws of wss.clients) send(ws, { type: 'halt', h }); });
