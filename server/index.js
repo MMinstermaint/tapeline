@@ -1,0 +1,218 @@
+// Tapeline: local momentum scanner server.
+// Serves the scanner page and streams scanner data to it over a websocket.
+// Settings (data source, API keys) are entered on the page and saved to settings.json.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { exec } = require('child_process');
+const { WebSocketServer } = require('ws');
+const { Engine } = require('./engine');
+const { startDemo } = require('./feeds/demo');
+const { startAlpaca } = require('./feeds/alpaca');
+const { startFloat } = require('./float');
+const { startUpdater } = require('./updater');
+const VERSION = require('../package.json').version;
+/* global __UPDATE_REPO__ */
+const UPDATE_REPO = typeof __UPDATE_REPO__ !== 'undefined' ? __UPDATE_REPO__ : (process.env.UPDATE_REPO || '');
+
+// Trust the Windows/Mac certificate store too, so antivirus or company networks that inspect HTTPS don't break connections
+try {
+  const tls = require('tls');
+  const sys = tls.getCACertificates('system');
+  if (sys.length) tls.setDefaultCACertificates([...new Set([...tls.getCACertificates('default'), ...sys])]);
+} catch {}
+
+// --- where things live (works both as "node server/index.js" and as a packaged single-file app) ---
+let isSea = false;
+try { isSea = require('node:sea').isSea(); } catch {}
+const root = path.join(__dirname, '..');
+const dataDir = isSea ? path.join(require('os').homedir(), 'Tapeline') : path.join(root, 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+const settingsFile = path.join(dataDir, 'settings.json');
+
+// optional .env (developer use); settings.json from the page wins
+try {
+  for (const line of fs.readFileSync(path.join(root, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+} catch {}
+const env = process.env;
+const PORT = +env.PORT || 8080;
+
+const DEFAULTS = { feed: env.FEED === 'alpaca' ? 'alpaca' : 'demo', alpacaKey: env.ALPACA_KEY || '', alpacaSecret: env.ALPACA_SECRET || '',
+  alpacaFeed: (env.ALPACA_FEED || 'sip').toLowerCase(), paper: (env.ALPACA_PAPER || 'true') !== 'false', fmpKey: env.FMP_KEY || '',
+  minPrice: +env.MIN_PRICE || 0.5, maxPrice: +env.MAX_PRICE || 100 };
+let settings = { ...DEFAULTS };
+try { Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile, 'utf8'))); } catch {}
+const saveSettings = () => fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
+const publicSettings = () => ({ feed: settings.feed, alpacaFeed: settings.alpacaFeed, paper: settings.paper, minPrice: settings.minPrice, maxPrice: settings.maxPrice,
+  hasAlpaca: !!(settings.alpacaKey && settings.alpacaSecret), keyHint: settings.alpacaKey ? '••••' + settings.alpacaKey.slice(-4) : '', hasFmp: !!settings.fmpKey });
+
+let status = '';
+const logFile = path.join(dataDir, 'tapeline.log');
+try { if (fs.statSync(logFile).size > 2e6) fs.unlinkSync(logFile); } catch {}
+const log = msg => { status = msg; const line = new Date().toLocaleTimeString('en-GB') + '  ' + msg; console.log(line); try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + line + '\n'); } catch {} };
+const engine = new Engine();
+let feed = { name: 'Starting...', clock: () => Date.now(), stop() {} };
+let generation = 0;
+
+async function startFeed() {
+  const gen = ++generation;
+  try { feed.stop && feed.stop(); } catch {}
+  engine.clearAll();
+  histCache.clear();
+  for (const ws of wss.clients) send(ws, { type: 'reset' });
+  if (settings.feed === 'alpaca' && settings.alpacaKey && settings.alpacaSecret) {
+    feed = { name: 'Connecting to Alpaca...', clock: () => Date.now(), stop() { ctl.stopped = true; } };
+    const ctl = { stopped: false, sockets: [] };
+    try {
+      const f = await startAlpaca(engine, { key: settings.alpacaKey, secret: settings.alpacaSecret, feed: settings.alpacaFeed,
+        paper: settings.paper, minPrice: settings.minPrice, maxPrice: settings.maxPrice }, log, ctl);
+      if (gen !== generation) { f.stop(); return; }
+      feed = f;
+      log(`Live: ${f.name}`);
+    } catch (e) {
+      if (gen !== generation || e.message === 'stopped') return;
+      log('Could not connect to Alpaca: ' + e.message + '. Showing the demo feed instead. Check your keys in Settings.');
+      engine.clearAll();
+      feed = startDemo(engine);
+      feed.name = 'Demo feed (Alpaca failed)';
+    }
+  } else {
+    feed = startDemo(engine);
+    log('Demo feed running (made-up tickers, 5x speed).');
+  }
+  for (const ws of wss.clients) send(ws, { type: 'reset' });
+}
+
+// --- web server ---
+const pub = path.join(root, 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+function readBody(req) { return new Promise((res, rej) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e5) req.destroy(); }); req.on('end', () => res(b)); req.on('error', rej); }); }
+const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  let p = decodeURIComponent(url.pathname);
+  if (p === '/api/settings') {
+    // custom header blocks other websites from changing settings through your browser
+    if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
+    if (req.method === 'GET') return json(res, 200, { ...publicSettings(), status, floatStatus: floatState ? floatState.status : '' });
+    if (req.method === 'POST') {
+      let body; try { body = JSON.parse(await readBody(req)); } catch { return json(res, 400, { error: 'bad request' }); }
+      const feedKey = () => JSON.stringify([settings.feed, settings.alpacaFeed, settings.paper, settings.alpacaKey, settings.alpacaSecret, settings.minPrice, settings.maxPrice]);
+      const before = feedKey();
+      if (body.feed === 'demo' || body.feed === 'alpaca') settings.feed = body.feed;
+      if (body.alpacaFeed === 'sip' || body.alpacaFeed === 'iex') settings.alpacaFeed = body.alpacaFeed;
+      if (typeof body.paper === 'boolean') settings.paper = body.paper;
+      for (const k of ['alpacaKey', 'alpacaSecret', 'fmpKey']) if (typeof body[k] === 'string' && body[k].trim()) settings[k] = body[k].trim();
+      if (body.clearKeys) { settings.alpacaKey = ''; settings.alpacaSecret = ''; }
+      for (const k of ['minPrice', 'maxPrice']) if (isFinite(+body[k]) && +body[k] >= 0 && body[k] !== '') settings[k] = +body[k];
+      if (settings.feed === 'alpaca' && !(settings.alpacaKey && settings.alpacaSecret)) return json(res, 400, { error: 'Enter your Alpaca key and secret first.' });
+      saveSettings();
+      const restart = feedKey() !== before;
+      json(res, 200, { ok: true, restart, ...publicSettings() });
+      if (restart) setTimeout(startFeed, 300); // reply first, then switch feeds
+      return;
+    }
+    return json(res, 405, { error: 'method' });
+  }
+  if (p === '/api/update' && req.method === 'POST') {
+    if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
+    try { updater.install().catch(() => {}); return json(res, 200, { ok: true }); }
+    catch (e) { return json(res, 400, { error: e.message }); }
+  }
+  if (p === '/') p = '/index.html';
+  const file = path.join(pub, path.normalize(p));
+  if (!file.startsWith(pub)) { res.writeHead(403).end(); return; }
+  const reply = (err, buf) => {
+    if (err) { res.writeHead(404).end('Not found'); return; }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(buf);
+  };
+  if (isSea) {
+    // packaged app: page files are bundled inside the .exe
+    try { reply(null, Buffer.from(require('node:sea').getAsset(path.relative(pub, file).split(path.sep).join('/')))); }
+    catch (e) { reply(e); }
+  } else fs.readFile(file, reply);
+});
+
+// --- websocket to the screen ---
+const wss = new WebSocketServer({ server, path: '/stream' });
+const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+wss.on('connection', ws => {
+  ws.chart = null;
+  send(ws, { type: 'hello', version: VERSION, update: updateInfo(), feed: feed.name, status, now: feed.clock(), alerts: engine.alerts.slice(0, 300), halts: engine.halts.slice(0, 100), rows: engine.top() });
+  ws.on('message', raw => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.type === 'chart' && typeof m.sym === 'string') {
+      ws.chart = m.sym;
+      chartBars(m.sym).then(bars => {
+        if (ws.chart !== m.sym) return;
+        const s = engine.S.get(m.sym);
+        send(ws, { type: 'bars', sym: m.sym, bars, row: s ? engine.row(s) : null });
+      });
+    }
+  });
+});
+// live 10s candles, with 1 minute history from the data provider in front of them
+const histCache = new Map();
+async function chartBars(sym) {
+  const live = engine.bars(sym);
+  if (!feed.history) return live;
+  let h = histCache.get(sym);
+  if (!h || Date.now() - h.at > 5 * 60e3) {
+    try { h = { at: Date.now(), bars: await feed.history(sym) }; histCache.set(sym, h); }
+    catch (e) { log(`Chart history for ${sym} failed: ${e.message}`); h = h || { bars: [] }; }
+  }
+  const first = live.length ? live[0].time : Infinity;
+  const firstMin = Math.floor(first / 60) * 60;
+  return h.bars.filter(b => b.time < firstMin).concat(live);
+}
+engine.on('alert', a => { for (const ws of wss.clients) send(ws, { type: 'alert', a }); });
+engine.on('halt', h => { for (const ws of wss.clients) send(ws, { type: 'halt', h }); });
+
+// every second: refreshed rows plus the latest candles of whatever chart each screen has open
+setInterval(() => {
+  if (!wss.clients.size) return;
+  const rows = engine.top(), upd = updateInfo();
+  for (const ws of wss.clients) {
+    const msg = { type: 'tick', now: feed.clock(), feed: feed.name, status, rows, update: upd };
+    if (ws.chart) {
+      const s = engine.S.get(ws.chart);
+      if (s) { msg.bar = { sym: ws.chart, bars: s.bars.slice(-2) }; msg.chartRow = engine.row(s); }
+    }
+    send(ws, msg);
+  }
+}, 1000);
+
+// new trading day: reset at 04:00 New York time when on live data
+let lastReset = '';
+setInterval(() => {
+  if (settings.feed !== 'alpaca') return;
+  const [date, time] = new Date().toLocaleString('en-CA', { timeZone: 'America/New_York', hour12: false }).split(', ');
+  if (time.startsWith('04:00') && lastReset !== date) { lastReset = date; engine.resetDay(); log('New trading day: scanner reset.'); }
+}, 30000);
+
+const updater = startUpdater({ version: VERSION, repo: UPDATE_REPO, isSea, log });
+const updateInfo = () => { const u = updater.state; return u.latest ? { latest: u.latest, notes: u.notes, canSelf: u.canSelfUpdate, busy: u.busy, error: u.error, page: UPDATE_REPO ? `https://github.com/${UPDATE_REPO}/releases/latest` : '' } : null; };
+const floatState = startFloat(engine, () => settings.feed === 'alpaca' ? settings.fmpKey : '', dataDir, log);
+
+let listenTries = 0;
+server.on('error', e => {
+  if (e.code === 'EADDRINUSE' && env.TAPELINE_RESTART && listenTries++ < 30) { setTimeout(() => server.listen(PORT, '127.0.0.1'), 500); return; }
+  if (e.code === 'EADDRINUSE') { console.log(`Tapeline already seems to be running. Opening http://localhost:${PORT}`); openBrowser(); setTimeout(() => process.exit(0), 3000); }
+  else throw e;
+});
+function openBrowser() {
+  if (env.NO_BROWSER || env.TAPELINE_RESTART) return;
+  const url = `http://localhost:${PORT}`;
+  const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+  exec(cmd, () => {});
+}
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`\n  Tapeline v${VERSION} is running at http://localhost:${PORT}\n  Keep this window open while you use it. Close it to stop the scanner.\n`);
+  startFeed();
+  openBrowser();
+});

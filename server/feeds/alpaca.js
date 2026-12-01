@@ -1,0 +1,173 @@
+// Alpaca live feed.
+//  - ALPACA_FEED=sip (Algo Trader Plus, $99/mo): real-time trades from every exchange over a websocket.
+//  - ALPACA_FEED=iex (free): Alpaca allows only 30 streamed symbols, so we poll snapshots instead.
+//    Good enough to test the wiring, but IEX is a small slice of volume, so rel vol and candles are rough.
+const WebSocket = require('ws');
+
+const DATA = 'https://data.alpaca.markets';
+const EXCHANGES = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS']);
+const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: false, sockets: [] }) {
+  const H = { 'APCA-API-KEY-ID': cfg.key, 'APCA-API-SECRET-KEY': cfg.secret };
+  const feed = cfg.feed === 'iex' ? 'iex' : 'sip';
+  const trading = cfg.paper ? 'https://paper-api.alpaca.markets' : 'https://api.alpaca.markets';
+
+  async function get(url, tries = 4) {
+    for (let i = 0; ; i++) {
+      if (ctl.stopped) throw new Error('stopped');
+      let r;
+      try { r = await fetch(url, { headers: H }); }
+      catch (e) {
+        const why = (e.cause && (e.cause.code || e.cause.message)) || e.message;
+        if (i < tries) { await sleep(1000 * 2 ** i); continue; }
+        throw new Error(`can't reach ${new URL(url).host} (${why}). Check your internet connection, firewall or antivirus`);
+      }
+      if (r.ok) return r.json();
+      if (r.status === 401 || r.status === 403) throw new Error(`Alpaca rejected the keys (${r.status}). Check the key and secret, and the paper trading tick box`);
+      if ((r.status === 429 || r.status >= 500) && i < tries) { await sleep(1000 * 2 ** i); continue; }
+      throw new Error(`Alpaca ${r.status} on ${url.split('?')[0]}: ${(await r.text()).slice(0, 200)}`);
+    }
+  }
+
+  // 1. Universe: active, tradable US stocks on the main exchanges
+  log('Loading stock list from Alpaca...');
+  const assets = await get(`${trading}/v2/assets?status=active&asset_class=us_equity`);
+  const syms = assets.filter(a => a.tradable && EXCHANGES.has(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
+  log(`${syms.length} symbols. Loading snapshots...`);
+
+  // 2. Snapshots: previous close and today's numbers so far
+  const universe = [];
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  async function loadSnapshots(list) {
+    for (const part of chunk(list, 400)) {
+      const snap = await get(`${DATA}/v2/stocks/snapshots?symbols=${part.join(',')}&feed=${feed}`);
+      for (const [sym, x] of Object.entries(snap)) {
+        const prev = x.prevDailyBar && x.prevDailyBar.c;
+        const price = (x.latestTrade && x.latestTrade.p) || (x.dailyBar && x.dailyBar.c);
+        if (!prev || !price) continue;
+        const isToday = x.dailyBar && x.dailyBar.t && x.dailyBar.t.slice(0, 10) === today;
+        const ref = { prev, price };
+        if (isToday) Object.assign(ref, { vol: x.dailyBar.v, hod: x.dailyBar.h, lod: x.dailyBar.l, open: x.dailyBar.o });
+        if (!engine.S.has(sym) && (price < cfg.minPrice || price > cfg.maxPrice)) continue;
+        engine.setRef(sym, ref);
+        if (!universe.includes(sym)) universe.push(sym);
+      }
+    }
+  }
+  await loadSnapshots(syms);
+  log(`${universe.length} symbols between $${cfg.minPrice} and $${cfg.maxPrice}. Loading 30 day average volume...`);
+
+  // 3. Average daily volume over the last ~20 sessions
+  const start = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
+  for (const part of chunk(universe, 200)) {
+    const vols = {};
+    let token = '';
+    do {
+      const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Day&start=${start}&limit=10000&adjustment=split&feed=${feed}${token ? '&page_token=' + token : ''}`);
+      for (const [sym, bars] of Object.entries(j.bars || {})) for (const b of bars) if (b.t.slice(0, 10) !== today) (vols[sym] = vols[sym] || []).push(b.v);
+      token = j.next_page_token;
+    } while (token);
+    for (const [sym, v] of Object.entries(vols)) engine.setRef(sym, { avg: v.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, v.length) });
+  }
+  log('Reference data loaded. Loading the last 24 hours of news...');
+
+  // 3b. Recent headlines, so overnight and premarket catalysts show up straight away
+  const applyNews = items => {
+    items.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)); // newest applied last, so it wins
+    for (const n of items) engine.newsItem(n.symbols || [], n.headline, Date.parse(n.created_at) || Date.now(), n.source);
+  };
+  async function loadNews(symbols, maxPages) {
+    const start = new Date(Date.now() - 24 * 3600e3).toISOString();
+    let token = '', pages = 0, items = [];
+    do {
+      const q = `start=${start}&limit=50&sort=desc&include_content=false${symbols ? '&symbols=' + symbols.join(',') : ''}${token ? '&page_token=' + token : ''}`;
+      const j = await get(`${DATA}/v1beta1/news?${q}`);
+      items = items.concat(j.news || []);
+      token = j.next_page_token;
+    } while (token && ++pages < maxPages);
+    applyNews(items);
+    return items.length;
+  }
+  try { log(`Loaded ${await loadNews(null, 30)} recent headlines.`); } catch (e) { if (e.message === 'stopped') throw e; log('News history unavailable: ' + e.message); }
+  // every 2 minutes, look up headlines for top movers that still have none
+  const newsTimer = setInterval(async () => {
+    if (ctl.stopped) return clearInterval(newsTimer);
+    const missing = engine.top(60).filter(r => !r.news).map(r => r.sym).slice(0, 40);
+    if (missing.length) { try { await loadNews(missing, 2); } catch {} }
+  }, 120000);
+
+  // 4. News stream (works on the free plan too)
+  connect(`wss://stream.data.alpaca.markets/v1beta1/news`, { news: ['*'] }, msg => {
+    if (msg.T === 'n') engine.newsItem(msg.symbols || [], msg.headline, Date.parse(msg.created_at) || Date.now(), msg.source);
+  });
+
+  // 5. Prices
+  if (feed === 'sip') {
+    connect(`wss://stream.data.alpaca.markets/v2/sip`, { trades: universe, statuses: ['*'] }, msg => {
+      if (msg.T === 't') engine.trade(msg.S, msg.p, msg.s, Date.parse(msg.t));
+      else if (msg.T === 's') {
+        const halted = ['H', 'P', '2', '5', '6', '7', '8'].includes(msg.sc);
+        const resumed = ['T', 'Q', '3', '4'].includes(msg.sc);
+        if (halted || resumed) engine.halt(msg.S, halted, msg.rc || '', Date.parse(msg.t) || Date.now());
+      }
+    });
+  } else {
+    log('IEX mode: polling snapshots every 15 seconds.');
+    const poll = async () => {
+      if (ctl.stopped) return;
+      try {
+        for (const part of chunk(universe, 400)) {
+          const snap = await get(`${DATA}/v2/stocks/snapshots?symbols=${part.join(',')}&feed=iex`);
+          for (const [sym, x] of Object.entries(snap)) {
+            const s = engine.S.get(sym);
+            if (!s || !x.latestTrade) continue;
+            const dv = x.dailyBar ? Math.max(0, x.dailyBar.v - s.vol) : 0;
+            engine.trade(sym, x.latestTrade.p, dv, Date.parse(x.latestTrade.t) || Date.now());
+          }
+        }
+      } catch (e) { log('Snapshot poll failed: ' + e.message); }
+      setTimeout(poll, 15000);
+    };
+    poll();
+  }
+
+  function connect(url, subscribe, onMsg, attempt = 0) {
+    if (ctl.stopped) return;
+    const ws = new WebSocket(url);
+    ctl.sockets.push(ws);
+    ws.on('message', raw => {
+      let arr; try { arr = JSON.parse(raw); } catch { return; }
+      for (const m of arr) {
+        if (m.T === 'success' && m.msg === 'connected') ws.send(JSON.stringify({ action: 'auth', key: cfg.key, secret: cfg.secret }));
+        else if (m.T === 'success' && m.msg === 'authenticated') {
+          attempt = 0;
+          // large symbol lists are sent in pieces
+          const lists = Object.entries(subscribe);
+          for (const [k, v] of lists) for (const part of chunk(v, 1000)) ws.send(JSON.stringify({ action: 'subscribe', [k]: part }));
+          log(`Streaming ${url.split('/').pop()}`);
+        } else if (m.T === 'error') log(`Alpaca stream error ${m.code}: ${m.msg}`);
+        else onMsg(m);
+      }
+    });
+    ws.on('close', () => { if (ctl.stopped) return; const wait = Math.min(30000, 1000 * 2 ** attempt); log(`Stream closed, reconnecting in ${wait / 1000}s`); setTimeout(() => connect(url, subscribe, onMsg, attempt + 1), wait); });
+    ws.on('error', e => log('Stream error: ' + e.message));
+  }
+
+  return { name: feed === 'sip' ? 'Alpaca live' : 'Alpaca free (IEX)', clock: () => Date.now(),
+    // 1 minute candles from the last few days, so a chart has history from before the app started
+    history: async sym => {
+      const start = new Date(Date.now() - 4 * 864e5).toISOString();
+      let token = '', out = [], pages = 0;
+      do {
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${encodeURIComponent(sym)}&timeframe=1Min&start=${start}&limit=10000&adjustment=split&feed=${feed}&sort=asc${token ? '&page_token=' + token : ''}`);
+        for (const b of ((j.bars || {})[sym] || [])) out.push({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v });
+        token = j.next_page_token;
+      } while (token && ++pages < 5);
+      return out;
+    },
+    stop: () => { ctl.stopped = true; for (const w of ctl.sockets) { try { w.close(); } catch {} } } };
+}
+
+module.exports = { startAlpaca };

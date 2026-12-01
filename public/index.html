@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23ff7a2f%22/%3E%3Cpath d=%22M5 22l7-7 5 4 10-10%22 stroke=%22white%22 stroke-width=%223.5%22 fill=%22none%22 stroke-linecap=%22round%22/%3E%3C/svg%3E">
+<title>Tapeline Momentum Scanner</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a trader's working screen, dense and calm until something moves
+   IDEA the ticker tape and a trading desk's alert blotter
+   PICTURE the live alert blotter itself, with a price trace of the selected runner beside it
+   COLOUR graphite ground, paper ink, tape green and red, one signal orange for alerts
+   TYPE Schibsted Grotesk for UI + JetBrains Mono for figures
+   LAYOUT laptop: header, pillar filter strip, blotter 2/3 + detail/halts 1/3; phone: stacked, blotter first */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3f0,#121416);
+--panel:light-dark(#ffffff,#1a1d20);
+--panel2:light-dark(#ecebe7,#202428);
+--line:light-dark(#d9d7d1,#2c3136);
+--ink:light-dark(#15171a,#e9e7e2);
+--mute:light-dark(#5f646b,#9aa0a6);
+--up:light-dark(#0f8a4a,#35c47a);
+--down:light-dark(#c4252c,#ef5b61);
+--sig:light-dark(#d8560f,#ff7a2f);
+--sel:light-dark(#e6efff,#22303f);
+--good:light-dark(#d7f2e3,#163a27);
+--hot:light-dark(#ffe1cc,#4a2614)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.wrap{padding-left:max(2vw,16px,env(safe-area-inset-left,0px));padding-right:max(2vw,16px,env(safe-area-inset-right,0px))}
+.num,td.n{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding-block:12px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:24px;letter-spacing:-.02em;line-height:1.05;font-weight:700}
+h1 b{color:var(--sig)}
+.clocks{display:flex;gap:16px;color:var(--mute);font-size:13px}
+.clocks span strong{color:var(--ink);font-weight:500}
+.sess{padding:3px 10px;border-radius:99px;background:var(--panel2);font-size:13px;font-weight:500}
+.sess.open{background:var(--good);color:var(--up)}
+.grow{flex:1}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;min-height:36px}
+button:hover{border-color:var(--mute)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.feed{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--up);animation:p 2s infinite}
+@keyframes p{50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.dot{animation:none}}
+.filters{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end;padding-block:12px;border-bottom:1px solid var(--line)}
+.filters label{display:flex;flex-direction:column;font-size:12.5px;color:var(--mute);gap:3px}
+.filters input[type=number]{width:84px;font:15px "JetBrains Mono",monospace;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+.filters .chk{flex-direction:row;align-items:center;gap:6px;font-size:13.5px;color:var(--ink);min-height:36px}
+.presets{display:flex;gap:6px;flex-wrap:wrap}
+main{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(0,1fr);gap:16px;padding-block:14px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.tabs button{border-radius:6px 6px 0 0}
+.tabs .c{font-size:12px;color:var(--mute);margin-left:4px}
+.tabs button[aria-pressed=true] .c{color:inherit;opacity:.7}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.scroll{overflow:auto;max-height:calc(100vh - 230px);min-height:420px}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{position:sticky;top:0;background:var(--panel2);text-align:right;font-weight:500;color:var(--mute);padding:7px 8px;white-space:nowrap;font-size:12.5px;z-index:1}
+th:first-child,th.l,td.l{text-align:left}
+td{padding:5px 8px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}
+tr{cursor:pointer}
+tbody tr:hover{background:var(--panel2)}
+tr.sel{background:var(--sel)!important}
+tr.flash{animation:fl 1.2s}
+@keyframes fl{0%{background:var(--hot)}}
+.sym{font-weight:700;font-family:"JetBrains Mono",monospace}
+.up{color:var(--up)}.down{color:var(--down)}
+.tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:4px;background:var(--panel2);font-weight:500}
+.tag.hod{background:var(--sig);color:#fff}
+.tag.run{background:var(--good);color:var(--up)}
+.tag.halt{background:var(--down);color:#fff}
+.tag.res{background:var(--ink);color:var(--bg)}
+.tag.gap{background:var(--sel)}
+.news{display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;border-radius:4px;background:var(--sig);color:#fff;font-size:11px;font-weight:700}
+.news.bad{background:var(--down)}
+.pil{display:inline-flex;gap:2px}
+.pil i{width:7px;height:12px;border-radius:2px;background:var(--line)}
+.pil i.on{background:var(--up)}
+.heat1{background:color-mix(in srgb,var(--sig) 14%,transparent)}
+.heat2{background:color-mix(in srgb,var(--sig) 30%,transparent)}
+.heat3{background:color-mix(in srgb,var(--sig) 50%,transparent)}
+.lowf{color:var(--sig);font-weight:600}
+aside{display:flex;flex-direction:column;gap:16px}
+.det{padding:14px}
+.det .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.det .big{font-size:34px;font-weight:700;letter-spacing:-.02em;font-family:"JetBrains Mono",monospace}
+.fig{position:relative;height:170px;margin-block:10px}
+#chart{position:relative;height:440px;margin-block:8px 10px}
+main.wide{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+main.wide #chart{height:600px}
+.ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:12.5px;color:var(--mute)}
+.ctl button{min-height:30px;padding:3px 10px;font-size:13px}
+.lg{display:inline-flex;align-items:center;gap:4px}.lg i{width:14px;height:3px;border-radius:2px;display:inline-block}
+#probe{position:absolute;visibility:hidden}
+#legend{position:absolute;left:6px;top:4px;z-index:4;pointer-events:none;font:12px/1.5 "JetBrains Mono",monospace;color:var(--ink);background:color-mix(in srgb,var(--panel) 80%,transparent);padding:2px 6px;border-radius:4px;max-width:calc(100% - 80px)}
+.indWrap{position:relative}
+#indMenu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;display:grid;gap:2px;min-width:190px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+#indMenu[hidden]{display:none}
+#indMenu label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;cursor:pointer;color:var(--ink);font-size:13.5px}
+#indMenu label:hover{background:var(--panel2)}
+#indMenu i{width:16px;height:3px;border-radius:2px;display:inline-block}
+#measure{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+#measure .box{position:absolute;border:1px solid}
+#measure .lbl{position:absolute;padding:6px 9px;border-radius:6px;color:#fff;font:600 12.5px/1.35 "JetBrains Mono",monospace;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+#measure .lbl span{display:block;font-weight:400;opacity:.9}
+.hint{font-size:12px;color:var(--mute)}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:12px "JetBrains Mono",monospace;fill:var(--mute);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.plist{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.plist li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:6px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:13.5px}
+.ok{color:var(--up);font-weight:700}.no{color:var(--mute)}
+.hl{margin-top:10px;font-size:13.5px;padding:8px 10px;border-radius:6px;background:var(--panel2)}
+.hl small{display:block;color:var(--mute);font-size:12px}
+h2{font-size:15px;margin:0;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:700;display:flex;justify-content:space-between}
+h2 span{font-weight:400;color:var(--mute);font-size:13px}
+.empty{padding:28px;text-align:center;color:var(--mute)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:0;width:min(520px,calc(100vw - 32px))}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+#setForm{padding:20px;display:grid;gap:14px}
+#setForm h3{margin:0;font-size:22px;letter-spacing:-.02em}
+#setForm fieldset{border:0;padding:0;margin:0;display:grid;gap:6px}
+#setForm legend{font-weight:700;margin-bottom:4px}
+#setForm .opt{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+#setForm .opt small{display:block;color:var(--mute)}
+#setForm label.f{display:grid;gap:4px;font-size:13.5px}
+#setForm input[type=text],#setForm input[type=password],#setForm input[type=number]{font:15px "JetBrains Mono",monospace;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+#setForm .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#setForm .help{font-size:13px;color:var(--mute);margin:0}
+#setForm .err{color:var(--down);font-size:13.5px;min-height:1em;margin:0}
+#setForm .btns{display:flex;justify-content:flex-end;gap:8px}
+#setForm .primary{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:700}
+.upd{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:700}
+.foot{color:var(--mute);font-size:12.5px;padding-block:6px 18px}
+@media(max-width:700px){.hide-s{display:none}.scroll{max-height:70vh;min-height:300px}h1{font-size:21px}}
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Tape<b>line</b></h1>
+  <span class="sess" id="sess">Premarket</span>
+  <div class="clocks"><span>New York <strong class="num" id="ny">--</strong></span><span>London <strong class="num" id="ldn">--</strong></span></div>
+  <span class="grow"></span>
+  <span class="feed"><span class="dot" id="dot"></span><span id="feedName">Demo feed</span><strong class="num" id="feedT"></strong></span>
+  <button id="sndBtn" aria-pressed="false" title="Beep on alerts">Sound off</button>
+  <button id="voiceBtn" aria-pressed="false" title="Speak symbol on alerts">Voice off</button>
+  <button id="pauseBtn" aria-pressed="false">Pause</button>
+  <button id="updBtn" hidden class="upd">Update</button>
+  <button id="setBtn">Settings</button>
+</header>
+
+<div id="banner" hidden style="margin-top:10px;padding:10px 14px;border-radius:8px;background:color-mix(in srgb,var(--down) 15%,transparent);color:var(--ink);font-size:14px"></div>
+<div class="filters">
+  <label>Price min<input id="fPmin" type="number" step="0.5" value="1"></label>
+  <label>Price max<input id="fPmax" type="number" step="0.5" value="20"></label>
+  <label>% chg min<input id="fChg" type="number" step="1" value="10"></label>
+  <label>Rel vol min<input id="fRv" type="number" step="0.5" value="2"></label>
+  <label>Float max (M)<input id="fFl" type="number" step="5" value="100"></label>
+  <label class="chk"><input id="fNews" type="checkbox"> News only</label>
+  <div class="presets">
+    <button data-p="pillars">5 pillars</button>
+    <button data-p="lowfloat">Low float runners</button>
+    <button data-p="midcap">Mid cap movers</button>
+    <button data-p="all">Show all</button>
+  </div>
+</div>
+
+<main>
+  <section>
+    <div class="tabs" id="tabs"></div>
+    <div class="box scroll"><table><thead id="th"></thead><tbody id="tb"></tbody></table><div class="empty" id="empty" hidden>Nothing passes the filters yet. Loosen a filter or wait for the next mover.</div></div>
+  </section>
+  <aside>
+    <div class="box det"><div id="detHead"></div><div class="ctl"><button data-tf="10" aria-pressed="false">10 sec</button><button data-tf="60" aria-pressed="true">1 min</button><button data-tf="300" aria-pressed="false">5 min</button><span class="grow"></span><span class="indWrap"><button id="indBtn" aria-expanded="false">Indicators</button><div id="indMenu" hidden>
+<label><input type="checkbox" value="vwap"><i style="background:#d4a017"></i>VWAP</label>
+<label><input type="checkbox" value="e9"><i style="background:#3d7eff"></i>9 EMA</label>
+<label><input type="checkbox" value="e20"><i style="background:#9aa0a6"></i>20 EMA</label>
+<label><input type="checkbox" value="e200"><i style="background:#b04fd8"></i>200 EMA</label>
+<label><input type="checkbox" value="vol"><i style="background:var(--mute)"></i>Volume</label>
+<label><input type="checkbox" value="macd"><i style="background:linear-gradient(90deg,#3d7eff 50%,#ff7a2f 50%)"></i>MACD panel</label>
+</div></span><button id="autoBtn" title="Fit the chart to the latest candles">Auto</button><button id="wideBtn" aria-pressed="false">Expand</button></div><div id="chart"></div><div class="hint">Alt + click on the chart to measure. Esc or a normal click clears it.</div><div id="detBody"></div></div><span id="probe"></span>
+    <div class="box"><h2>Halts <span id="haltCount">0 today</span></h2><div class="scroll" style="min-height:0;max-height:260px"><table><tbody id="halts"></tbody></table></div></div>
+  </aside>
+</main>
+<dialog id="setDlg"><form id="setForm" method="dialog">
+  <h3>Settings</h3>
+  <fieldset><legend>Appearance</legend>
+    <div class="row2" style="grid-template-columns:repeat(3,1fr)">
+      <label class="opt" style="align-items:center"><input type="radio" name="theme" value="dark"> Dark</label>
+      <label class="opt" style="align-items:center"><input type="radio" name="theme" value="light"> Light</label>
+      <label class="opt" style="align-items:center"><input type="radio" name="theme" value="auto"> Match PC</label>
+    </div>
+  </fieldset>
+  <fieldset><legend>Market data</legend>
+    <label class="opt"><input type="radio" name="src" value="demo"><span>Demo<small>Made-up stocks, so you can try the scanner any time.</small></span></label>
+    <label class="opt"><input type="radio" name="src" value="sip"><span>Alpaca live<small>Real-time data from every exchange. Needs Alpaca's Algo Trader Plus plan ($99/mo).</small></span></label>
+    <label class="opt"><input type="radio" name="src" value="iex"><span>Alpaca free<small>For testing only: updates every 15 seconds and sees a small share of volume.</small></span></label>
+  </fieldset>
+  <fieldset id="keyBox"><legend>Alpaca keys</legend>
+    <p class="help">At alpaca.markets, sign in, open your Paper account, then click Generate API keys under API Keys. Paste both here.</p>
+    <label class="f">API key ID<input type="text" id="sKey" autocomplete="off" spellcheck="false"></label>
+    <label class="f">Secret key<input type="password" id="sSecret" autocomplete="off"></label>
+    <label class="opt" style="align-items:center"><input type="checkbox" id="sPaper"> These are paper trading keys</label>
+  </fieldset>
+  <fieldset><legend>Float data (optional)</legend>
+    <p class="help">A free key from financialmodelingprep.com fills in the float column on live data.</p>
+    <label class="f">FMP API key<input type="password" id="sFmp" autocomplete="off"></label>
+  </fieldset>
+  <div class="row2"><label class="f">Track stocks from $<input type="number" id="sMin" step="0.1" min="0"></label><label class="f">up to $<input type="number" id="sMax" step="1" min="1"></label></div>
+  <p class="help" id="sStatus"></p>
+  <p class="err" id="sErr"></p>
+  <div class="btns"><button type="button" id="sCancel">Cancel</button><button type="submit" class="primary" id="sSave">Save and connect</button></div>
+</form></dialog>
+<div class="foot">Times are UK time. In demo mode the tickers are made up and the clock runs at 5x speed from 08:30 New York time. Use Settings to connect live data. Click Sound or Voice once to allow audio. <span id="ver"></span></div>
+</div>
+
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+{
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ukOff=(new Date(new Date().toLocaleString('en-US',{timeZone:'Europe/London'}))-new Date(new Date().toLocaleString('en-US',{timeZone:'UTC'})))/1000;
+const fmtVol=v=>v==null?'–':v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+'M':v>=1e3?(v/1e3).toFixed(0)+'K':String(Math.round(v));
+const fmtP=p=>p==null?'–':p<1?p.toFixed(4):p.toFixed(2);
+const pct=x=>(x>=0?'+':'')+x.toFixed(1)+'%';
+const timeStr=d=>new Date(d).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour12:false});
+
+/* ---------- state streamed from the Tapeline server ---------- */
+let stocks=[],bySym={},simT=Date.now(),detRow=null;const chartBars={};
+
+/* ---------- derived values ---------- */
+const chg=s=>(s.price/s.prev-1)*100;
+const gapPct=s=>((s.open||s.price)/s.prev-1)*100;
+const rvol=s=>s.rv||0;
+const ch5=s=>s.c5||0;
+function pillars(s){return[
+  {k:'Price $1 to $20',v:'$'+fmtP(s.price),ok:s.price>=1&&s.price<=20},
+  {k:'Float under 20M',v:fmtVol(s.float),ok:s.float!=null&&s.float<20e6},
+  {k:'Up 10% or more',v:pct(chg(s)),ok:chg(s)>=10},
+  {k:'Rel vol 5x or more',v:rvol(s).toFixed(1)+'x',ok:rvol(s)>=5},
+  {k:'News catalyst',v:s.news?s.news.cat:'None',ok:!!s.news&&!s.news.bad}]}
+const pScore=s=>pillars(s).filter(p=>p.ok).length;
+
+/* ---------- filters ---------- */
+const F={};
+const readF=()=>{F.pmin=+$('fPmin').value||0;F.pmax=+$('fPmax').value||1e9;F.chg=+$('fChg').value||-1e9;F.rv=+$('fRv').value||0;F.fl=(+$('fFl').value||1e9)*1e6;F.news=$('fNews').checked};
+const pass=s=>s.price>=F.pmin&&s.price<=F.pmax&&chg(s)>=F.chg&&rvol(s)>=F.rv&&(s.float==null||s.float<=F.fl)&&(!F.news||s.news);
+const PRESETS={pillars:[1,20,10,5,20,1],lowfloat:[1,20,5,2,10,0],midcap:[5,100,4,1.5,500,0],all:[0,1000,-100,0,100000,0]};
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const p=PRESETS[b.dataset.p];['fPmin','fPmax','fChg','fRv','fFl'].forEach((id,i)=>$(id).value=p[i]);$('fNews').checked=!!p[5];save();render()});
+['fPmin','fPmax','fChg','fRv','fFl','fNews'].forEach(id=>$(id).addEventListener('input',()=>{save();render()}));
+function save(){try{localStorage.setItem('tl-f',JSON.stringify(['fPmin','fPmax','fChg','fRv','fFl'].map(i=>$(i).value).concat($('fNews').checked)))}catch(e){}}
+try{const v=JSON.parse(localStorage.getItem('tl-f'));if(v){['fPmin','fPmax','fChg','fRv','fFl'].forEach((id,i)=>$(id).value=v[i]);$('fNews').checked=v[5]}}catch(e){}
+
+/* ---------- alerts, sound, voice ---------- */
+const alerts=[];const halts=[];
+let snd=false,voice=false,ac=null;
+const TONES={hod:[880,1320],run:[660,990],halt:[330,220],res:[523,784]};
+function beep(type){if(!snd)return;try{ac=ac||new AudioContext();const t=ac.currentTime;(TONES[type]||[600]).forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;o.type='triangle';g.gain.setValueAtTime(.0001,t+i*.12);g.gain.exponentialRampToValueAtTime(.18,t+i*.12+.01);g.gain.exponentialRampToValueAtTime(.0001,t+i*.12+.11);o.connect(g).connect(ac.destination);o.start(t+i*.12);o.stop(t+i*.12+.12)})}catch(e){}}
+function say(txt){if(!voice)return;try{const u=new SpeechSynthesisUtterance(txt);u.rate=1.15;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+const LABEL={hod:'New high',run:'Running up',halt:'Halted',res:'Resumed',gap:'Gapper'};
+function onAlert(a){
+  a.t=new Date(a.t);a.fresh=true;
+  alerts.unshift(a);if(alerts.length>500)alerts.pop();
+  const s=bySym[a.sym];
+  if((s&&pass(s))||a.type==='halt'||a.type==='res'){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase())}
+}
+$('sndBtn').onclick=e=>{snd=!snd;e.target.setAttribute('aria-pressed',snd);e.target.textContent=snd?'Sound on':'Sound off';if(snd){try{ac=ac||new AudioContext();ac.resume()}catch(_){}beep('hod')}};
+$('voiceBtn').onclick=e=>{voice=!voice;e.target.setAttribute('aria-pressed',voice);e.target.textContent=voice?'Voice on':'Voice off';if(voice)say('Voice alerts on')};
+let paused=false;$('pauseBtn').onclick=e=>{paused=!paused;e.target.setAttribute('aria-pressed',paused);e.target.textContent=paused?'Resume':'Pause'};
+
+/* ---------- views ---------- */
+const COLS={
+ time:['Time (UK)','l',a=>timeStr(a.t)],
+ sym:['Symbol','l',s=>`<span class="sym">${esc(s.sym)}</span>`],
+ alert:['Alert','l',a=>`<span class="tag ${a.type}">${LABEL[a.type]}</span>`],
+ price:['Price','n',s=>fmtP(s.price)],
+ chg:['% chg','n',s=>`<span class="${chg(s)>=0?'up':'down'}">${pct(chg(s))}</span>`],
+ gap:['Gap','n',s=>`<span class="${gapPct(s)>=0?'up':'down'}">${pct(gapPct(s))}</span>`],
+ c5:['5m','n hide-s',s=>`<span class="${ch5(s)>=0?'up':'down'}">${pct(ch5(s))}</span>`],
+ vol:['Volume','n hide-s',s=>fmtVol(s.vol)],
+ rv:['Rel vol','n',s=>{const r=rvol(s);return{h:r.toFixed(1)+'x',c:r>=10?'heat3':r>=5?'heat2':r>=2?'heat1':''}}],
+ float:['Float','n',s=>{const f=s.float;return{h:fmtVol(f),c:f<20e6?'lowf':''}}],
+ news:['News','n',s=>s.news?`<span class="news ${s.news.bad?'bad':''}" title="${esc(s.news.text)}">N</span>`:''],
+ pil:['Pillars','n hide-s',s=>{const n=pScore(s);return`<span class="pil" title="${n} of 5">${[0,1,2,3,4].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`}]};
+const TABS=[
+ {id:'mom',name:'Momentum alerts',cols:['time','sym','alert','price','chg','c5','vol','rv','float','news','pil'],rows:()=>alerts.map(a=>({a,s:Object.assign(Object.create(bySym[a.sym]||{sym:a.sym,prev:a.price/(1+a.chg/100),float:a.float}),{price:a.price,vol:a.vol,c5:a.c5,rv:a.rv,news:a.news})})).filter(r=>pass(r.s)).slice(0,150)},
+ {id:'gap',name:'Gappers',cols:['sym','price','gap','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(s=>gapPct(s)>=4&&pass(s)).sort((a,b)=>gapPct(b)-gapPct(a)).map(s=>({s}))},
+ {id:'top',name:'Top gainers',cols:['sym','price','chg','c5','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>chg(b)-chg(a)).slice(0,40).map(s=>({s}))},
+ {id:'rv',name:'Relative volume',cols:['sym','price','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>rvol(b)-rvol(a)).slice(0,40).map(s=>({s}))},
+ {id:'low',name:'Low float',cols:['sym','price','chg','c5','rv','float','news','pil'],rows:()=>stocks.filter(s=>s.float<20e6&&pass(s)).sort((a,b)=>chg(b)-chg(a)).map(s=>({s}))}];
+let tab='mom',selSym=null;
+try{tab=localStorage.getItem('tl-tab')||'mom'}catch(e){}
+if(!TABS.find(t=>t.id===tab))tab='mom';
+
+function render(){
+  readF();
+  const T=TABS.find(t=>t.id===tab);
+  $('tabs').innerHTML=TABS.map(t=>`<button data-t="${t.id}" aria-pressed="${t.id===tab}">${t.name}<span class="c">${t.rows().length}</span></button>`).join('');
+  $('th').innerHTML='<tr>'+T.cols.map(c=>`<th class="${COLS[c][1]==='l'?'l':COLS[c][1].replace('n','')}">${COLS[c][0]}</th>`).join('')+'</tr>';
+  const rows=T.rows();
+  if(!selSym&&rows[0])select(rows[0].s.sym);
+  $('tb').innerHTML=rows.map(({a,s})=>`<tr data-s="${esc(s.sym)}" class="${s.sym===selSym?'sel':''} ${a&&a.fresh?'flash':''}">`+T.cols.map(c=>{
+    const out=(c==='time'||c==='alert')?COLS[c][2](a):COLS[c][2](s);
+    const o=typeof out==='object'?out:{h:out,c:''};
+    return`<td class="${COLS[c][1]} ${o.c}">${o.h}</td>`}).join('')+'</tr>').join('');
+  alerts.forEach(a=>a.fresh=false);
+  $('empty').hidden=rows.length>0;
+  $('halts').innerHTML=halts.length?halts.map(h=>`<tr data-s="${esc(h.sym)}"><td class="l num">${timeStr(h.t)}</td><td class="l"><span class="sym">${esc(h.sym)}</span></td><td class="l"><span class="tag ${h.kind==='Halted'?'halt':'res'}">${h.kind}${h.code?' '+h.code:''}</span></td><td class="n">${fmtP(h.price)}</td></tr>`).join(''):'<tr><td class="l" style="color:var(--mute)">No halts yet today</td></tr>';
+  $('haltCount').textContent=halts.filter(h=>h.kind==='Halted').length+' today';
+  $('feedT').textContent=new Date(simT).toLocaleTimeString('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'})+' ET';
+  renderDet();
+}
+function renderDet(){
+  const s=bySym[selSym]||(detRow&&detRow.sym===selSym?detRow:null);
+  if(!s){$('detHead').innerHTML='<div class="empty">Click a row to open its chart.</div>';$('detBody').innerHTML='';return}
+  const c=chg(s);
+  $('detHead').innerHTML=`<div class="top"><span class="sym" style="font-size:20px">${esc(s.sym)}</span>${s.halted?'<span class="tag halt">Halted</span>':''}<span class="grow"></span><span class="big">${fmtP(s.price)}</span><span class="num ${c>=0?'up':'down'}" style="font-size:17px">${pct(c)}</span></div>`;
+  $('detBody').innerHTML=`<div class="num" style="display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12.5px;margin-bottom:8px"><span>HOD ${fmtP(s.hod)}</span><span>LOD ${fmtP(s.lod)}</span><span>Prev ${fmtP(s.prev)}</span><span>Vol ${fmtVol(s.vol)}</span><span>Avg ${fmtVol(s.avg)}</span></div>
+  <ul class="plist">${pillars(s).map(p=>`<li><span class="${p.ok?'ok':'no'}">${p.ok?'✓':'–'}</span><span>${p.k}</span><span class="num">${esc(p.v)}</span></li>`).join('')}</ul>
+  ${s.news?`<div class="hl"><small>${esc(s.news.cat)} · ${timeStr(s.news.t)}${s.news.bad?' · dilution risk':''}</small>${esc(s.news.text)}</div>`:'<div class="hl"><small>News</small>No headline today</div>'}`;
+  updateChart();
+}
+
+/* ---------- candlestick chart (lightweight-charts v5, with panes) ---------- */
+let chart=null,cS,vS,vwS,e9S,e20S,e200S,mH=null,mL=null,mSg=null,hodL,prevL,tf=60,chartKey='',legendEl=null,lastHover=null,curView='';
+const IND_DEF={vwap:['VWAP','#d4a017'],e9:['9 EMA','#3d7eff'],e20:['20 EMA','#9aa0a6'],e200:['200 EMA','#b04fd8'],vol:['Volume',''],macd:['MACD (12, 26, 9)','']};
+let ind={vwap:true,e9:true,e20:true,e200:false,vol:true,macd:true};
+try{Object.assign(ind,JSON.parse(localStorage.getItem('tl-ind'))||{})}catch(e){}
+const cssCol=v=>{const p=$('probe');p.style.color=`var(${v})`;return getComputedStyle(p).color};
+const alpha=(c,a)=>c.replace('rgb(','rgba(').replace(')',','+a+')');
+function themeChart(){if(!chart)return;const line=cssCol('--line');
+  chart.applyOptions({layout:{background:{color:cssCol('--panel')},textColor:cssCol('--mute'),fontFamily:'JetBrains Mono, monospace',panes:{separatorColor:line,separatorHoverColor:alpha(cssCol('--sig'),.3)}},grid:{vertLines:{color:line},horzLines:{color:line}},rightPriceScale:{borderColor:line},timeScale:{borderColor:line}});
+  cS.applyOptions({upColor:cssCol('--up'),downColor:cssCol('--down'),wickUpColor:cssCol('--up'),wickDownColor:cssCol('--down')});chartKey='';updateChart()}
+function initChart(){
+  if(!window.LightweightCharts){$('chart').innerHTML='<div class="empty">Chart library could not load.</div>';return false}
+  const L=window.LightweightCharts;
+  chart=L.createChart($('chart'),{autoSize:true,timeScale:{timeVisible:true,secondsVisible:false,rightOffset:4,barSpacing:7},crosshair:{mode:0},localization:{priceFormatter:p=>fmtP(p)}});
+  cS=chart.addSeries(L.CandlestickSeries,{borderVisible:false,priceLineVisible:true});
+  vS=chart.addSeries(L.HistogramSeries,{priceFormat:{type:'volume'},priceScaleId:'',lastValueVisible:false,priceLineVisible:false});
+  vS.priceScale().applyOptions({scaleMargins:{top:.8,bottom:0}});
+  cS.priceScale().applyOptions({scaleMargins:{top:.08,bottom:.22}});
+  const line=(color,w)=>chart.addSeries(L.LineSeries,{color,lineWidth:w,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+  vwS=line(IND_DEF.vwap[1],2);e9S=line(IND_DEF.e9[1],1);e20S=line(IND_DEF.e20[1],1);e200S=line(IND_DEF.e200[1],1);
+  legendEl=document.createElement('div');legendEl.id='legend';$('chart').appendChild(legendEl);
+  chart.subscribeCrosshairMove(p=>{lastHover=p&&p.time!=null?p.time:null;showLegend()});
+  themeChart();
+  try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',themeChart);new MutationObserver(themeChart).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})}catch(e){}
+  applyInd();
+  return true;
+}
+function ensureMacd(){
+  const L=window.LightweightCharts;
+  if(ind.macd&&!mH){
+    const pf={type:'price',precision:4,minMove:0.0001};
+    mH=chart.addSeries(L.HistogramSeries,{priceLineVisible:false,lastValueVisible:false,priceFormat:pf},1);
+    mL=chart.addSeries(L.LineSeries,{color:'#3d7eff',lineWidth:2,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,priceFormat:pf},1);
+    mSg=chart.addSeries(L.LineSeries,{color:'#ff7a2f',lineWidth:2,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,priceFormat:pf},1);
+    const ps=chart.panes();if(ps[1]){ps[0].setStretchFactor(3);ps[1].setStretchFactor(1)}
+  }else if(!ind.macd&&mH){chart.removeSeries(mH);chart.removeSeries(mL);chart.removeSeries(mSg);mH=mL=mSg=null}
+}
+function applyInd(){
+  if(!chart)return;
+  vwS.applyOptions({visible:ind.vwap});e9S.applyOptions({visible:ind.e9});e20S.applyOptions({visible:ind.e20});e200S.applyOptions({visible:ind.e200});vS.applyOptions({visible:ind.vol});
+  cS.priceScale().applyOptions({scaleMargins:{top:.08,bottom:ind.vol?.22:.06}});
+  ensureMacd();
+  try{localStorage.setItem('tl-ind',JSON.stringify(ind))}catch(e){}
+  document.querySelectorAll('#indMenu input').forEach(c=>c.checked=!!ind[c.value]);
+  chartKey='';updateChart();
+}
+function series(s){
+  const src=chartBars[s.sym]||[],out=[];
+  for(const b of src){const t=Math.floor(b.time/tf)*tf+ukOff;const o=out[out.length-1];
+    if(o&&o.time===t){o.high=Math.max(o.high,b.high);o.low=Math.min(o.low,b.low);o.close=b.close;o.volume+=b.volume}else out.push({time:t,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})}
+  let pv=0,vv=0;const up=cssCol('--up'),dn=cssCol('--down');
+  const ema=n=>{let a=null;const k=2/(n+1);return v=>a=a==null?v:a+(v-a)*k};
+  const E9=ema(9),E20=ema(20),E200=ema(200),E12=ema(12),E26=ema(26),SIG=ema(9);
+  const vol=[],vw=[],e9=[],e20=[],e200=[],mh=[],ml=[],ms=[];let prevH=0;
+  for(const b of out){const t=b.time;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;
+    vol.push({time:t,value:b.volume,color:alpha(b.close>=b.open?up:dn,.45)});
+    vw.push({time:t,value:vv?pv/vv:b.close});e9.push({time:t,value:E9(b.close)});e20.push({time:t,value:E20(b.close)});e200.push({time:t,value:E200(b.close)});
+    const m=E12(b.close)-E26(b.close),sg=SIG(m),h=m-sg;
+    ml.push({time:t,value:m});ms.push({time:t,value:sg});
+    mh.push({time:t,value:h,color:h>=0?alpha(up,h>=prevH?.9:.45):alpha(dn,h<=prevH?.9:.45)});prevH=h}
+  return{c:out,vol,vw,e9,e20,e200,mh,ml,ms};
+}
+function showLegend(){
+  if(!legendEl||!lastD)return;
+  const c=lastD.c;if(!c.length){legendEl.innerHTML='';return}
+  let i=c.length-1;if(lastHover!=null){const j=c.findIndex(b=>b.time===lastHover);if(j>=0)i=j}
+  const b=c[i],ch=(b.close/b.open-1)*100,col=b.close>=b.open?'var(--up)':'var(--down)';
+  const v=k=>lastD[k][i]?fmtP(lastD[k][i].value):'–';
+  const tfl=tf===10?'10s':tf===60?'1m':'5m';
+  let h=`<b>${esc(selSym||'')}</b> ${tfl} <span style="color:${col}">O ${fmtP(b.open)} H ${fmtP(b.high)} L ${fmtP(b.low)} C ${fmtP(b.close)} ${ch>=0?'+':''}${ch.toFixed(2)}%</span> Vol ${fmtVol(b.volume)}`;
+  const parts=[];for(const k of ['vwap','e9','e20','e200'])if(ind[k])parts.push(`<span style="color:${IND_DEF[k][1]}">${IND_DEF[k][0]} ${v(k==='vwap'?'vw':k)}</span>`);
+  if(parts.length)h+='<br>'+parts.join(' ');
+  if(ind.macd&&lastD.ml[i])h+=`<br><span style="color:var(--mute)">MACD</span> <span style="color:#3d7eff">${lastD.ml[i].value.toFixed(4)}</span> <span style="color:#ff7a2f">${lastD.ms[i].value.toFixed(4)}</span> <span style="color:${lastD.mh[i].value>=0?'var(--up)':'var(--down)'}">${lastD.mh[i].value.toFixed(4)}</span>`;
+  legendEl.innerHTML=h;
+}
+function fitChart(){
+  if(!chart||!lastD)return;
+  cS.priceScale().applyOptions({autoScale:true});if(mL)mL.priceScale().applyOptions({autoScale:true});
+  const n=lastD.c.length;chart.timeScale().setVisibleLogicalRange({from:n-(tf===300?60:90),to:n+3});
+}
+function updateChart(){
+  const s=bySym[selSym]||(detRow&&detRow.sym===selSym?detRow:null);if(!s||!chartBars[s.sym])return;
+  if(!chart&&!initChart())return;
+  hookMeasure();
+  const d=series(s),key=s.sym+'|'+tf;lastD=d;if(key!==chartKey)clearMeasure();
+  if(key!==chartKey){
+    const newView=!chartKey.startsWith(s.sym+'|'+tf);
+    chart.timeScale().applyOptions({secondsVisible:tf===10});
+    cS.setData(d.c);vS.setData(d.vol);vwS.setData(d.vw);e9S.setData(d.e9);e20S.setData(d.e20);e200S.setData(d.e200);
+    if(mH){mH.setData(d.mh);mL.setData(d.ml);mSg.setData(d.ms)}
+    if(hodL)cS.removePriceLine(hodL);if(prevL)cS.removePriceLine(prevL);
+    hodL=cS.createPriceLine({price:s.hod,color:cssCol('--sig'),lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'HOD'});
+    prevL=cS.createPriceLine({price:s.prev,color:cssCol('--mute'),lineWidth:1,lineStyle:1,axisLabelVisible:true,title:'Prev close'});
+    if(newView&&curView!==key){fitChart();curView=key}
+    chartKey=key;
+  }else if(d.c.length){
+    const i=d.c.length-1;cS.update(d.c[i]);vS.update(d.vol[i]);vwS.update(d.vw[i]);e9S.update(d.e9[i]);e20S.update(d.e20[i]);e200S.update(d.e200[i]);
+    if(mH){mH.update(d.mh[i]);mL.update(d.ml[i]);mSg.update(d.ms[i])}
+    hodL.applyOptions({price:s.hod});
+    drawMeasure();
+  }
+  showLegend();
+}
+
+/* ---------- measure tool: Alt + click, then move or drag ---------- */
+let lastD=null,mStart=null,mEnd=null,mLive=false,mDownXY=null;
+function mPoint(e){const r=$('chart').getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;const lg=chart.timeScale().coordinateToLogical(x),pr=cS.coordinateToPrice(y);return lg==null||pr==null?null:{lg,pr}}
+function clearMeasure(){mStart=mEnd=null;mLive=false;const m=$('measure');if(m)m.innerHTML='';if(chart)chart.applyOptions({handleScroll:true,handleScale:true})}
+function fmtSpan(sec){sec=Math.round(sec);const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s2=sec%60;return h?`${h}h ${m}m`:m?`${m}m${s2?' '+s2+'s':''}`:`${s2}s`}
+function drawMeasure(){
+  let m=$('measure');if(!m){m=document.createElement('div');m.id='measure';$('chart').appendChild(m)}
+  if(!chart||!mStart||!mEnd){m.innerHTML='';return}
+  const ts=chart.timeScale(),x1=ts.logicalToCoordinate(mStart.lg),x2=ts.logicalToCoordinate(mEnd.lg),y1=cS.priceToCoordinate(mStart.pr),y2=cS.priceToCoordinate(mEnd.pr);
+  if([x1,x2,y1,y2].some(v=>v==null)){m.innerHTML='';return}
+  const up=mEnd.pr>=mStart.pr,col=cssCol(up?'--up':'--down');
+  const dP=mEnd.pr-mStart.pr,pc=dP/mStart.pr*100,bars=Math.round(mEnd.lg-mStart.lg);
+  let vol=0;if(lastD){const a=Math.max(0,Math.ceil(Math.min(mStart.lg,mEnd.lg))),b=Math.min(lastD.c.length-1,Math.floor(Math.max(mStart.lg,mEnd.lg)));for(let i=a;i<=b;i++)vol+=lastD.c[i].volume}
+  const L=Math.min(x1,x2),T=Math.min(y1,y2),W=Math.max(1,Math.abs(x2-x1)),H=Math.max(1,Math.abs(y2-y1));
+  const cw=$('chart').clientWidth,lx=Math.min(Math.max(4,L+W/2-80),cw-170),ly=up?Math.max(4,T-62):Math.min($('chart').clientHeight-60,T+H+6);
+  m.innerHTML=`<div class="box" style="left:${L}px;top:${T}px;width:${W}px;height:${H}px;border-color:${col};background:${col.replace('rgb(','rgba(').replace(')',',0.14)')}"></div>
+  <div class="lbl" style="left:${lx}px;top:${ly}px;background:${col}">${dP>=0?'+':''}${pc.toFixed(2)}%  ${dP>=0?'+':'−'}$${Math.abs(dP).toFixed(mStart.pr<1?4:2)}<span>${fmtP(mStart.pr)} → ${fmtP(mEnd.pr)}</span><span>${Math.abs(bars)} candles · ${fmtSpan(Math.abs(bars)*tf)} · vol ${fmtVol(vol)}</span></div>`;
+}
+const chartEl=$('chart');
+chartEl.addEventListener('mousedown',e=>{
+  if(!chart||e.button!==0)return;
+  if(e.altKey){e.preventDefault();e.stopPropagation();const p=mPoint(e);if(!p)return;mStart=p;mEnd=p;mLive=true;mDownXY=[e.clientX,e.clientY];chart.applyOptions({handleScroll:false,handleScale:false});drawMeasure();return}
+  if(mLive){e.preventDefault();e.stopPropagation();const p=mPoint(e);if(p)mEnd=p;mLive=false;chart.applyOptions({handleScroll:true,handleScale:true});drawMeasure();return}
+  if(mStart)clearMeasure();
+},true);
+chartEl.addEventListener('mousemove',e=>{if(!mLive)return;const p=mPoint(e);if(p){mEnd=p;drawMeasure()}},true);
+window.addEventListener('mouseup',e=>{if(!mLive||!mDownXY)return;const moved=Math.hypot(e.clientX-mDownXY[0],e.clientY-mDownXY[1])>6;mDownXY=null;if(moved){mLive=false;if(chart)chart.applyOptions({handleScroll:true,handleScale:true});drawMeasure()}},true);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&mStart)clearMeasure();if(e.key==='Alt'&&chartEl.matches(':hover'))e.preventDefault()});
+let mHooked=false;function hookMeasure(){if(mHooked||!chart)return;mHooked=true;chart.timeScale().subscribeVisibleLogicalRangeChange(()=>drawMeasure());new ResizeObserver(()=>drawMeasure()).observe(chartEl)}
+$('indBtn').onclick=e=>{e.stopPropagation();const m=$('indMenu');m.hidden=!m.hidden;$('indBtn').setAttribute('aria-expanded',!m.hidden);document.querySelectorAll('#indMenu input').forEach(c=>c.checked=!!ind[c.value])};
+document.querySelectorAll('#indMenu input').forEach(c=>c.onchange=()=>{ind[c.value]=c.checked;applyInd()});
+document.addEventListener('click',e=>{if(!e.target.closest('.indWrap'))$('indMenu').hidden=true});
+$('autoBtn').onclick=fitChart;
+document.querySelectorAll('[data-tf]').forEach(b=>b.onclick=()=>{tf=+b.dataset.tf;document.querySelectorAll('[data-tf]').forEach(x=>x.setAttribute('aria-pressed',x===b));updateChart()});
+$('wideBtn').onclick=e=>{const w=document.querySelector('main').classList.toggle('wide');e.target.setAttribute('aria-pressed',w);e.target.textContent=w?'Shrink':'Expand'};
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;tab=b.dataset.t;try{localStorage.setItem('tl-tab',tab)}catch(_){}selSym=null;render()});
+function select(sym){if(sym===selSym)return;selSym=sym;detRow=null;send({type:'chart',sym})}
+document.addEventListener('click',e=>{const r=e.target.closest('tr[data-s]');if(!r)return;select(r.dataset.s);document.querySelectorAll('tr.sel').forEach(x=>x.classList.remove('sel'));document.querySelectorAll(`tr[data-s="${CSS.escape(selSym)}"]`).forEach(x=>x.classList.add('sel'));renderDet()});
+
+/* ---------- clocks and session ---------- */
+function clocks(){
+  const d=new Date();
+  $('ny').textContent=d.toLocaleTimeString('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'});
+  $('ldn').textContent=d.toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'});
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'numeric',weekday:'short',hour12:false}).formatToParts(d).map(x=>[x.type,x.value]));
+  const m=(+p.hour%24)*60+ +p.minute,wk=!['Sat','Sun'].includes(p.weekday);
+  const [txt,cls]=!wk?['Weekend','']:m>=240&&m<570?['Premarket','']:m>=570&&m<960?['Market open','open']:m>=960&&m<1200?['After hours','']:['Closed',''];
+  $('sess').textContent=txt;$('sess').className='sess '+cls;
+}
+
+/* ---------- connection to the local server ---------- */
+let ws=null,retry=0,appVersion=null,updInfo=null;
+function showUpdate(u){updInfo=u;const b=$('updBtn');b.hidden=!u;if(!u)return;b.disabled=!!u.busy;b.textContent=u.busy?'Updating...':(u.error?'Update failed, retry':'Update to v'+u.latest);b.title=(u.notes||'')+(u.error?'\n'+u.error:'')}
+$('updBtn').onclick=async()=>{
+  if(!updInfo)return;
+  if(!updInfo.canSelf){if(updInfo.page)location.href=updInfo.page;return}
+  $('updBtn').disabled=true;$('updBtn').textContent='Updating...';
+  try{const r=await fetch('/api/update',{method:'POST',headers:{'X-Tapeline':'1'}});if(!r.ok)throw new Error((await r.json()).error)}
+  catch(e){$('updBtn').disabled=false;$('updBtn').textContent='Update failed, retry';$('updBtn').title=e.message}
+};
+function send(m){if(ws&&ws.readyState===1)ws.send(JSON.stringify(m))}
+function setRows(rows){stocks=rows;bySym=Object.fromEntries(rows.map(r=>[r.sym,r]))}
+function mergeBars(sym,bars){const arr=chartBars[sym];if(!arr)return;for(const b of bars){const last=arr[arr.length-1];if(last&&last.time===b.time)arr[arr.length-1]=b;else if(!last||b.time>last.time)arr.push(b)}}
+function connect(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/stream');
+  ws.onopen=()=>{retry=0;$('dot').style.background='';if(selSym)send({type:'chart',sym:selSym})};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.status!=null){$('feedName').title=m.status;const bad=/^Could not/.test(m.status),busy=/^Connecting/.test(m.feed||'');$('banner').hidden=!(bad||busy);$('banner').style.background=bad?'color-mix(in srgb,var(--down) 15%,transparent)':'var(--panel2)';if(bad||busy)$('banner').textContent=(busy&&!bad?'Connecting to Alpaca: ':'')+m.status}
+    if(m.type==='hello'){if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});render()}
+    else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);if(m.chartRow)detRow=m.chartRow;if(m.bar)mergeBars(m.bar.sym,m.bar.bars);if(!paused)render()}
+    else if(m.type==='alert')onAlert(m.a)
+    else if(m.type==='halt'){m.h.t=new Date(m.h.t);halts.unshift(m.h);if(halts.length>100)halts.pop()}
+    else if(m.type==='reset'){location.reload()}
+    else if(m.type==='bars'){chartBars[m.sym]=m.bars;if(m.row)detRow=m.row;chartKey='';renderDet()}};
+  ws.onclose=()=>{$('dot').style.background='var(--down)';$('feedName').textContent='Disconnected, retrying...';setTimeout(connect,Math.min(10000,1000*2**retry++))};
+}
+/* ---------- theme (saved in this browser, applies instantly) ---------- */
+function applyTheme(t){if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;const r=document.querySelector(`input[name=theme][value=${t}]`);if(r)r.checked=true}
+let theme='dark';try{theme=localStorage.getItem('tl-theme')||'dark'}catch(e){}
+applyTheme(theme);
+document.querySelectorAll('input[name=theme]').forEach(r=>r.onchange=()=>{theme=r.value;try{localStorage.setItem('tl-theme',theme)}catch(e){}applyTheme(theme)});
+
+/* ---------- settings ---------- */
+const api=(method,body)=>fetch('/api/settings',{method,headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||'Could not save');return j});
+function srcVal(){const r=document.querySelector('input[name=src]:checked');return r?r.value:'demo'}
+function syncKeyBox(){$('keyBox').disabled=srcVal()==='demo';$('keyBox').style.opacity=srcVal()==='demo'?.5:1}
+document.querySelectorAll('input[name=src]').forEach(r=>r.onchange=syncKeyBox);
+$('setBtn').onclick=async()=>{
+  $('sErr').textContent='';
+  try{const st=await api('GET');
+    const v=st.feed==='alpaca'?st.alpacaFeed:'demo';document.querySelector(`input[name=src][value=${v}]`).checked=true;
+    $('sKey').value='';$('sKey').placeholder=st.hasAlpaca?'Saved ('+st.keyHint+'). Leave blank to keep':'e.g. PKXXXXXXXXXXXXXXXX';
+    $('sSecret').value='';$('sSecret').placeholder=st.hasAlpaca?'Saved. Leave blank to keep':'';
+    $('sFmp').value='';$('sFmp').placeholder=st.hasFmp?'Saved. Leave blank to keep':'';
+    $('sPaper').checked=st.paper;$('sMin').value=st.minPrice;$('sMax').value=st.maxPrice;
+    $('sStatus').textContent=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'&&st.floatStatus?' · Float: '+st.floatStatus:'');
+  }catch(e){$('sErr').textContent='Could not reach the Tapeline app. Is its window still open?'}
+  syncKeyBox();$('setDlg').showModal();
+};
+$('sCancel').onclick=()=>$('setDlg').close();
+$('setForm').onsubmit=async e=>{
+  e.preventDefault();$('sErr').textContent='';$('sSave').disabled=true;$('sSave').textContent='Connecting...';
+  const v=srcVal();
+  try{const rr=await api('POST',{feed:v==='demo'?'demo':'alpaca',alpacaFeed:v==='demo'?undefined:v,alpacaKey:$('sKey').value,alpacaSecret:$('sSecret').value,paper:$('sPaper').checked,fmpKey:$('sFmp').value,minPrice:$('sMin').value,maxPrice:$('sMax').value});
+    $('setDlg').close();if(rr.restart)$('feedName').textContent=v==='demo'?'Starting demo...':'Connecting to Alpaca, loading stock list (1 to 2 minutes)...';
+  }catch(err){$('sErr').textContent=err.message}
+  $('sSave').disabled=false;$('sSave').textContent='Save and connect';
+};
+
+clocks();render();connect();
+setInterval(clocks,15000);
+}
+</script>
