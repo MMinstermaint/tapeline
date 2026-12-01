@@ -41,6 +41,12 @@ function classify(headline) {
   return { cat: hit ? hit[1] : 'News', bad: BAD_NEWS.test(h) };
 }
 
+// trade condition codes (CTA and UTP) whose price must not update last, high or low
+const NO_PRICE = new Set(['B', 'C', 'G', 'H', 'I', 'M', 'N', 'P', 'Q', 'R', 'U', 'V', 'W', 'Z', '4', '7', '9']);
+// official open and close reports repeat volume that was already counted
+const NO_VOL = new Set(['M', 'Q', '9']);
+const RUN_WINDOW = 300; // seconds a running-up move has to happen in
+
 class Engine extends EventEmitter {
   constructor(opts = {}) {
     super();
@@ -56,16 +62,27 @@ class Engine extends EventEmitter {
     let s = this.S.get(sym);
     if (!s) {
       s = { sym, prev: null, open: null, price: null, hod: null, lod: null, vol: 0, avg: null, float: null,
-            news: null, halted: false, bars: [], c5: 0, lastAlert: 0, runBase: null };
+            news: null, halted: false, bars: [], c5: 0, lastAlert: 0, runAt: null, runT: 0 };
       this.S.set(sym, s);
     }
     for (const k of Object.keys(ref)) if (ref[k] != null) s[k] = ref[k];
     return s;
   }
 
-  trade(sym, price, size, ts) {
+  trade(sym, price, size, ts, cond) {
     const s = this.S.get(sym);
     if (!s || !s.prev || !(price > 0)) return;
+    // trades flagged as odd lots, average-price, late or out-of-sequence prints count towards volume
+    // but must not move the price, high or low (the same rule the exchanges' own charts use)
+    if (cond && cond.length) {
+      if (cond.some(c => NO_VOL.has(c))) size = 0;
+      if (cond.some(c => NO_PRICE.has(c))) {
+        s.vol += size;
+        const b = s.bars[s.bars.length - 1];
+        if (b && b.time === Math.floor(ts / 1000 / BAR_SEC) * BAR_SEC) b.volume += size;
+        return;
+      }
+    }
     if (ts > this.now) this.now = ts;
     const prevHod = s.hod;
     s.price = price;
@@ -99,14 +116,18 @@ class Engine extends EventEmitter {
       s.hod = price;
       if (prevHod != null && chg >= this.opts.hodMinChg) this.alert(s, 'hod');
     }
-    // running up: an alert each time the price climbs another runStep % from its latest low
-    // (or from the price at the last running-up alert)
-    if (s.runBase == null || price < s.runBase) s.runBase = price;
+    // running up: the price is runStep % or more above its lowest point of the last 5 minutes,
+    // and (for repeat alerts) another runStep % above the last running-up alert
     const step = this.opts.runStep;
-    if (step > 0 && price >= s.runBase * (1 + step / 100)) {
-      const gain = (price / s.runBase - 1) * 100;
-      s.runBase = price;
-      this.alert(s, 'run', true, { gain });
+    if (step > 0) {
+      let low5 = price;
+      for (let i = s.bars.length - 1; i >= 0 && s.bars[i].time > t - RUN_WINDOW; i--) if (s.bars[i].low < low5) low5 = s.bars[i].low;
+      if (s.runAt && (price < s.runAt * (1 - step / 100) || this.now - s.runT > 30 * 60e3)) s.runAt = null;
+      if (price >= low5 * (1 + step / 100) && (!s.runAt || price >= s.runAt * (1 + step / 100))) {
+        const gain = (price / low5 - 1) * 100;
+        s.runAt = price; s.runT = this.now;
+        this.alert(s, 'run', true, { gain });
+      }
     }
   }
 

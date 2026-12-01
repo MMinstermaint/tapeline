@@ -180,7 +180,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   // 5. Prices
   if (feed === 'sip') {
     connect(`wss://stream.data.alpaca.markets/v2/sip`, { trades: universe, statuses: ['*'] }, msg => {
-      if (msg.T === 't') engine.trade(msg.S, msg.p, msg.s, Date.parse(msg.t));
+      if (msg.T === 't') engine.trade(msg.S, msg.p, msg.s, Date.parse(msg.t), msg.c);
       else if (msg.T === 's') {
         const halted = ['H', 'P', '2', '5', '6', '7', '8'].includes(msg.sc);
         const resumed = ['T', 'Q', '3', '4'].includes(msg.sc);

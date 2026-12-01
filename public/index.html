@@ -276,7 +276,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <label class="f">FMP API key<input type="password" id="sFmp" autocomplete="off"></label>
   </fieldset>
   <div class="row2"><label class="f">Track stocks from $<input type="number" id="sMin" step="0.1" min="0"></label><label class="f">up to $<input type="number" id="sMax" step="1" min="1"></label></div>
-  <label class="f">"Running up" alert every time a stock climbs another (%)<input type="number" id="sRun" step="1" min="1" max="50"></label>
+  <label class="f">"Running up" alert when a stock climbs this much (%) within 5 minutes<input type="number" id="sRun" step="1" min="1" max="50"></label>
   <p class="help" id="sStatus"></p>
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="help" id="sVer" style="margin:0"></span><button type="button" id="sCheck">Check for updates</button></div>
   <p class="err" id="sErr"></p>
@@ -358,7 +358,7 @@ function onAlert(a){
 const TCOL={hod:'var(--sig)',run:'var(--up)',halt:'var(--down)',res:'var(--ink)'};
 let titleT=null;const baseTitle=document.title;
 function showToast(a){
-  const box=$('toasts'),lab=LABEL[a.type]+(a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'%':'');
+  const box=$('toasts'),lab=LABEL[a.type]+(a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'% in 5m':'');
   const t=document.createElement('div');t.className='toast';t.style.setProperty('--tc',TCOL[a.type]||'var(--sig)');
   t.innerHTML=`<span class="ts">${esc(a.sym)}</span><span class="tk">${esc(lab)}</span><button class="tx2" title="Dismiss">×</button><span class="tm">${fmtP(a.price)} · ${pct(a.chg||0)} · ${timeStr(a.t)}</span>`;
   t.title='Click to open '+a.sym+' in your red linked panels';
@@ -388,7 +388,7 @@ function flame(n){
 const COLS={
  time:['Time (UK)','l',a=>timeStr(a.t)],
  sym:['Symbol','l',s=>`<span class="sym">${esc(s.sym)}</span>`],
- alert:['Alert','l',a=>`<span class="tag ${a.type}">${LABEL[a.type]}${a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'%':''}</span>`],
+ alert:['Alert','l',a=>`<span class="tag ${a.type}">${LABEL[a.type]}${a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'% in 5m':''}</span>`],
  price:['Price','n',s=>fmtP(s.price)],
  chg:['% chg','n',s=>`<span class="${chg(s)>=0?'up':'down'}">${pct(chg(s))}</span>`],
  gap:['Gap','n',s=>`<span class="${gapPct(s)>=0?'up':'down'}">${pct(gapPct(s))}</span>`],
