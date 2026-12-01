@@ -39,8 +39,20 @@ h1{margin:0;font-size:24px;letter-spacing:-.02em;line-height:1.05;font-weight:70
 h1 b{color:var(--sig)}
 .clocks{display:flex;gap:16px;color:var(--mute);font-size:13px}
 .clocks span strong{color:var(--ink);font-weight:500}
-.sess{padding:3px 10px;border-radius:99px;background:var(--panel2);font-size:13px;font-weight:500}
-.sess.open{background:var(--good);color:var(--up)}
+:root{--pre:light-dark(#2f6fd6,#5b9bff);--reg:light-dark(#0f8a4a,#35c47a);--post:light-dark(#8a4fd0,#b07cff)}
+.sess{padding:4px 12px;border-radius:99px;background:var(--panel2);font-size:13px;font-weight:700;color:var(--mute);display:inline-flex;align-items:center;gap:6px}
+.sess::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.sess.pre{background:color-mix(in srgb,var(--pre) 16%,transparent);color:var(--pre)}
+.sess.open{background:color-mix(in srgb,var(--reg) 16%,transparent);color:var(--reg)}
+.sess.post{background:color-mix(in srgb,var(--post) 16%,transparent);color:var(--post)}
+.tl{display:grid;gap:3px;min-width:240px}
+.tl .bar{position:relative;display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--panel2)}
+.tl .bar i{display:block;height:100%;opacity:.35}
+.tl .bar i.on{opacity:1}
+.tl .mk{position:absolute;top:-3px;width:2px;height:14px;background:var(--ink);border-radius:1px}
+.tl .lab{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mute);font-family:"JetBrains Mono",monospace}
+.tl .cd{font-size:12.5px;color:var(--ink)}
+@media(max-width:700px){.tl{min-width:0;width:100%}}
 .grow{flex:1}
 button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;min-height:36px}
 button:hover{border-color:var(--mute)}
@@ -147,6 +159,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <header>
   <h1>Tape<b>line</b></h1>
   <span class="sess" id="sess">Premarket</span>
+  <div class="tl" title="US sessions in UK time"><div class="cd" id="sessCd"></div><div class="bar" id="sessBar"><i style="width:34.4%;background:var(--pre)"></i><i style="width:40.6%;background:var(--reg)"></i><i style="width:25%;background:var(--post)"></i><span class="mk" id="sessMk"></span></div><div class="lab" id="sessLab"></div></div>
   <div class="clocks"><span>New York <strong class="num" id="ny">--</strong></span><span>London <strong class="num" id="ldn">--</strong></span></div>
   <span class="grow"></span>
   <span class="feed"><span class="dot" id="dot"></span><span id="feedName">Demo feed</span><strong class="num" id="feedT"></strong></span>
@@ -333,7 +346,7 @@ function renderDet(){
 }
 
 /* ---------- candlestick chart (lightweight-charts v5, with panes) ---------- */
-let chart=null,cS,vS,vwS,e9S,e20S,e200S,mH=null,mL=null,mSg=null,hodL,prevL,tf=60,chartKey='',legendEl=null,lastHover=null,curView='';
+let chart=null,preS,postS,cS,vS,vwS,e9S,e20S,e200S,mH=null,mL=null,mSg=null,hodL,prevL,tf=60,chartKey='',legendEl=null,lastHover=null,curView='';
 const IND_DEF={vwap:['VWAP','#d4a017'],e9:['9 EMA','#3d7eff'],e20:['20 EMA','#9aa0a6'],e200:['200 EMA','#b04fd8'],vol:['Volume',''],macd:['MACD (12, 26, 9)','']};
 let ind={vwap:true,e9:true,e20:true,e200:false,vol:true,macd:true};
 try{Object.assign(ind,JSON.parse(localStorage.getItem('tl-ind'))||{})}catch(e){}
@@ -346,6 +359,9 @@ function initChart(){
   if(!window.LightweightCharts){$('chart').innerHTML='<div class="empty">Chart library could not load.</div>';return false}
   const L=window.LightweightCharts;
   chart=L.createChart($('chart'),{autoSize:true,timeScale:{timeVisible:true,secondsVisible:false,rightOffset:4,barSpacing:7},crosshair:{mode:0},localization:{priceFormatter:p=>fmtP(p)}});
+  const band=()=>chart.addSeries(L.AreaSeries,{priceScaleId:'sess',lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,lineWidth:1,lineColor:'rgba(0,0,0,0)',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:1}})});
+  preS=band();postS=band();
+  preS.priceScale().applyOptions({scaleMargins:{top:0,bottom:0},visible:false});
   cS=chart.addSeries(L.CandlestickSeries,{borderVisible:false,priceLineVisible:true});
   vS=chart.addSeries(L.HistogramSeries,{priceFormat:{type:'volume'},priceScaleId:'',lastValueVisible:false,priceLineVisible:false});
   vS.priceScale().applyOptions({scaleMargins:{top:.8,bottom:0}});
@@ -392,7 +408,12 @@ function series(s){
     const m=E12(b.close)-E26(b.close),sg=SIG(m),h=m-sg;
     ml.push({time:t,value:m});ms.push({time:t,value:sg});
     mh.push({time:t,value:h,color:h>=0?alpha(up,h>=prevH?.9:.45):alpha(dn,h<=prevH?.9:.45)});prevH=h}
-  return{c:out,vol,vw,e9,e20,e200,mh,ml,ms};
+  // session shading: premarket blue, after hours purple, regular session clear
+  const etOff=(new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'}))-new Date(new Date().toLocaleString('en-US',{timeZone:'UTC'})))/1000;
+  const kind=b=>{const mm=Math.floor((((b.time-ukOff+etOff)%86400)+86400)%86400/60);return mm>=570&&mm<960?'reg':mm<570?'pre':'post'};
+  const pre=[],post=[];
+  for(const b of out){const k=kind(b);pre.push(k==='pre'?{time:b.time,value:1}:{time:b.time});post.push(k==='post'?{time:b.time,value:1}:{time:b.time})}
+  return{c:out,vol,vw,e9,e20,e200,mh,ml,ms,pre,post};
 }
 function showLegend(){
   if(!legendEl||!lastD)return;
@@ -420,7 +441,8 @@ function updateChart(){
   if(key!==chartKey){
     const newView=!chartKey.startsWith(s.sym+'|'+tf);
     chart.timeScale().applyOptions({secondsVisible:tf===10});
-    cS.setData(d.c);vS.setData(d.vol);vwS.setData(d.vw);e9S.setData(d.e9);e20S.setData(d.e20);e200S.setData(d.e200);
+    const pc=alpha(cssCol('--pre'),.09),oc=alpha(cssCol('--post'),.09);preS.applyOptions({topColor:pc,bottomColor:pc});postS.applyOptions({topColor:oc,bottomColor:oc});
+    preS.setData(d.pre);postS.setData(d.post);cS.setData(d.c);vS.setData(d.vol);vwS.setData(d.vw);e9S.setData(d.e9);e20S.setData(d.e20);e200S.setData(d.e200);
     if(mH){mH.setData(d.mh);mL.setData(d.ml);mSg.setData(d.ms)}
     if(hodL)cS.removePriceLine(hodL);if(prevL)cS.removePriceLine(prevL);
     hodL=cS.createPriceLine({price:s.hod,color:cssCol('--sig'),lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'HOD'});
@@ -428,7 +450,7 @@ function updateChart(){
     if(newView&&curView!==key){fitChart();curView=key}
     chartKey=key;
   }else if(d.c.length){
-    const i=d.c.length-1;cS.update(d.c[i]);vS.update(d.vol[i]);vwS.update(d.vw[i]);e9S.update(d.e9[i]);e20S.update(d.e20[i]);e200S.update(d.e200[i]);
+    const i=d.c.length-1;preS.update(d.pre[i]);postS.update(d.post[i]);cS.update(d.c[i]);vS.update(d.vol[i]);vwS.update(d.vw[i]);e9S.update(d.e9[i]);e20S.update(d.e20[i]);e200S.update(d.e200[i]);
     if(mH){mH.update(d.mh[i]);mL.update(d.ml[i]);mSg.update(d.ms[i])}
     hodL.applyOptions({price:s.hod});
     drawMeasure();
@@ -482,8 +504,15 @@ function clocks(){
   $('ldn').textContent=d.toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'});
   const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'numeric',weekday:'short',hour12:false}).formatToParts(d).map(x=>[x.type,x.value]));
   const m=(+p.hour%24)*60+ +p.minute,wk=!['Sat','Sun'].includes(p.weekday);
-  const [txt,cls]=!wk?['Weekend','']:m>=240&&m<570?['Premarket','']:m>=570&&m<960?['Market open','open']:m>=960&&m<1200?['After hours','']:['Closed',''];
-  $('sess').textContent=txt;$('sess').className='sess '+cls;
+  const S=!wk?{t:'Weekend',c:'',i:-1}:m>=240&&m<570?{t:'Premarket',c:'pre',i:0,end:570,next:'Market opens'}:m>=570&&m<960?{t:'Market open',c:'open',i:1,end:960,next:'Market closes'}:m>=960&&m<1200?{t:'After hours',c:'post',i:2,end:1200,next:'After hours ends'}:{t:'Closed',c:'',i:-1,end:m<240?240:240+1440,next:'Premarket starts'};
+  $('sess').textContent=S.t;$('sess').className='sess '+S.c;
+  document.querySelectorAll('#sessBar i').forEach((el,k)=>el.classList.toggle('on',k===S.i));
+  const mk=$('sessMk');if(wk&&m>=240&&m<1200){mk.hidden=false;mk.style.left=((m-240)/960*100)+'%'}else mk.hidden=true;
+  const left=S.end!=null?S.end-m:null;
+  $('sessCd').textContent=left!=null&&wk?`${S.next} in ${left>=60?Math.floor(left/60)+'h ':''}${left%60}m`:'US market closed for the weekend';
+  // label the session boundaries in UK time
+  const uk=etMin=>{const x=new Date(d.getTime()+(etMin-m)*60000);return x.toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'})};
+  $('sessLab').innerHTML=`<span>${uk(240)}</span><span>${uk(570)}</span><span>${uk(960)}</span><span>${uk(1200)}</span>`;
 }
 
 /* ---------- connection to the local server ---------- */
