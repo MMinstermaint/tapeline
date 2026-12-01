@@ -142,14 +142,18 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ server, path: '/stream' });
 const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 wss.on('connection', ws => {
-  ws.chart = null;
+  ws.charts = new Set();
   send(ws, { type: 'hello', version: VERSION, update: updateInfo(), feed: feed.name, status, now: feed.clock(), alerts: engine.alerts.slice(0, 300), halts: engine.halts.slice(0, 100), rows: engine.top() });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    // charts: the symbols this screen has charts open for (sent whenever that changes)
+    if (m.type === 'charts' && Array.isArray(m.syms)) {
+      ws.charts = new Set(m.syms.filter(x => typeof x === 'string').slice(0, 24));
+    }
     if (m.type === 'chart' && typeof m.sym === 'string') {
-      ws.chart = m.sym;
+      if (ws.charts.size < 24) ws.charts.add(m.sym);
       chartBars(m.sym).then(bars => {
-        if (ws.chart !== m.sym) return;
+        if (!ws.charts.has(m.sym)) return;
         const s = engine.S.get(m.sym);
         send(ws, { type: 'bars', sym: m.sym, bars, row: s ? engine.row(s) : null });
       });
@@ -179,9 +183,11 @@ setInterval(() => {
   const rows = engine.top(), upd = updateInfo();
   for (const ws of wss.clients) {
     const msg = { type: 'tick', now: feed.clock(), feed: feed.name, status, rows, update: upd };
-    if (ws.chart) {
-      const s = engine.S.get(ws.chart);
-      if (s) { msg.bar = { sym: ws.chart, bars: s.bars.slice(-2) }; msg.chartRow = engine.row(s); }
+    for (const sym of ws.charts) {
+      const s = engine.S.get(sym);
+      if (!s) continue;
+      (msg.bars = msg.bars || {})[sym] = s.bars.slice(-2);
+      (msg.chartRows = msg.chartRows || {})[sym] = engine.row(s);
     }
     send(ws, msg);
   }
