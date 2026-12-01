@@ -61,6 +61,15 @@ function fatal(e) {
   try { process.stdin.resume(); process.stdin.once('data', () => process.exit(1)); } catch { process.exit(1); }
 }
 process.on('uncaughtException', fatal);
+// Windows: clicking inside the console window ("QuickEdit") freezes the app until Enter is pressed,
+// which looks like "Disconnected". Turn QuickEdit off for this window (harmless if it fails).
+if (process.platform === 'win32' && process.stdin.isTTY) {
+  try {
+    const ps = "$s='[DllImport(\"kernel32.dll\")]public static extern IntPtr GetStdHandle(int h);[DllImport(\"kernel32.dll\")]public static extern bool GetConsoleMode(IntPtr h,out uint m);[DllImport(\"kernel32.dll\")]public static extern bool SetConsoleMode(IntPtr h,uint m);';" +
+      "$t=Add-Type -MemberDefinition $s -Name C -Namespace TL -PassThru;$h=$t::GetStdHandle(-10);$m=0;[void]$t::GetConsoleMode($h,[ref]$m);[void]$t::SetConsoleMode($h,(($m -bor 0x80) -band (-bnot 0x40)))";
+    require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit' }).on('error', () => {});
+  } catch {}
+}
 process.on('unhandledRejection', e => { try { log('Background error: ' + ((e && e.message) || e)); } catch {} });
 const engine = new Engine({ runStep: settings.runStep });
 let feed = { name: 'Starting...', clock: () => Date.now(), stop() {} };
