@@ -37,6 +37,20 @@ Startup on live data takes a minute or two while it loads the stock list and 30 
 
 Best time to start it: before 9:00 AM UK time, to catch premarket gappers. The US regular session runs 2:30 PM to 9:00 PM UK time. If you leave it running overnight, it resets itself at 4:00 AM New York time.
 
+## Trade journal
+
+Press **Journal** at the top of the scanner. It opens Tapeline Journal in a new window:
+
+- **Sync Alpaca** brings in your filled orders using the keys in Settings (paper or live, whichever Settings uses). It syncs each time you open the journal.
+- Buys and sells are grouped into trades, from flat to flat, longs and shorts, scaling in and out.
+- **Dashboard**: net P&L, win rate, profit factor, average win and loss, drawdown, running total and P&L per day.
+- **Trades**: every trade; click one for its 1 minute chart with your buys and sells marked, tags and notes.
+- **Calendar**: each day green or red, with a note for the day.
+- **Reports**: P&L by setup tag, symbol, time of day, weekday, entry price, time held, size, long or short.
+- **Import**: CSV files from other brokers, example trades, backup and restore.
+
+Your journal is saved in `journal.json` in your Tapeline folder, next to `settings.json`.
+
 ## Settings in .env
 
 | Setting | What it does | Default |

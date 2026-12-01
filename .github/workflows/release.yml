@@ -42,7 +42,7 @@ jobs:
             --external:bufferutil --external:utf-8-validate --define:__UPDATE_REPO__="\"${{ github.repository }}\""
           cat > sea-config.json <<JSON
           { "main": "bundle.js", "output": "sea-prep.blob", "disableExperimentalSEAWarning": true,
-            "assets": { "index.html": "public/index.html", "vendor/lightweight-charts.standalone.production.js": "public/vendor/lightweight-charts.standalone.production.js", "vendor/dockview-core.min.js": "public/vendor/dockview-core.min.js" } }
+            "assets": { "index.html": "public/index.html", "journal.html": "public/journal.html", "vendor/lightweight-charts.standalone.production.js": "public/vendor/lightweight-charts.standalone.production.js", "vendor/dockview-core.min.js": "public/vendor/dockview-core.min.js" } }
           JSON
           node --experimental-sea-config sea-config.json
           cp node_modules/node-win-x64/bin/node.exe Tapeline.exe
