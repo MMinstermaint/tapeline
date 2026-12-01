@@ -53,6 +53,15 @@ let status = '';
 const logFile = path.join(dataDir, 'tapeline.log');
 try { if (fs.statSync(logFile).size > 2e6) fs.unlinkSync(logFile); } catch {}
 const log = msg => { status = msg; const line = new Date().toLocaleTimeString('en-GB') + '  ' + msg; console.log(line); try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + line + '\n'); } catch {} };
+// if anything goes badly wrong, write it to the log and keep the window open so the reason can be read
+function fatal(e) {
+  const msg = (e && e.stack) || String(e);
+  try { fs.appendFileSync(logFile, new Date().toISOString() + ' CRASH ' + msg + '\n'); } catch {}
+  console.log('\n  Tapeline hit an error and stopped:\n\n  ' + msg.split('\n').slice(0, 6).join('\n  ') + '\n\n  This is saved in ' + logFile + '\n  Press Enter to close this window.');
+  try { process.stdin.resume(); process.stdin.once('data', () => process.exit(1)); } catch { process.exit(1); }
+}
+process.on('uncaughtException', fatal);
+process.on('unhandledRejection', e => { try { log('Background error: ' + ((e && e.message) || e)); } catch {} });
 const engine = new Engine({ runStep: settings.runStep });
 let feed = { name: 'Starting...', clock: () => Date.now(), stop() {} };
 let generation = 0;
@@ -119,6 +128,13 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, 405, { error: 'method' });
   }
+  if (p === '/api/ping') return json(res, 200, { ok: true, version: VERSION });
+  if (p === '/api/update/check' && req.method === 'POST') {
+    if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
+    await updater.check();
+    const u = updater.state;
+    return json(res, 200, { version: VERSION, latest: u.latest, error: u.checkError || '' });
+  }
   if (p === '/api/update' && req.method === 'POST') {
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
     try { updater.install().catch(() => {}); return json(res, 200, { ok: true }); }
@@ -141,6 +157,7 @@ const server = http.createServer(async (req, res) => {
 
 // --- websocket to the screen ---
 const wss = new WebSocketServer({ server, path: '/stream' });
+wss.on('error', () => {}); // listen errors are handled on the http server below
 const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 wss.on('connection', ws => {
   ws.charts = new Set();
@@ -245,11 +262,17 @@ const floatState = startFloat(engine, () => settings.feed === 'alpaca' ? setting
 let listenTries = 0;
 server.on('error', e => {
   if (e.code === 'EADDRINUSE' && env.TAPELINE_RESTART && listenTries++ < 30) { setTimeout(() => server.listen(PORT, '127.0.0.1'), 500); return; }
-  if (e.code === 'EADDRINUSE') { console.log(`Tapeline already seems to be running. Opening http://localhost:${PORT}`); openBrowser(); setTimeout(() => process.exit(0), 3000); }
-  else throw e;
+  if (e.code === 'EADDRINUSE') {
+    // another copy is already running: check it answers, then open it in the browser
+    fetch(`http://127.0.0.1:${PORT}/api/ping`).then(r => r.ok, () => false).then(ok => {
+      if (ok) { console.log(`\n  Tapeline is already running (maybe in the background).\n  Opening it in your browser: http://localhost:${PORT}\n`); openBrowser(true); setTimeout(() => process.exit(0), 8000); }
+      else fatal(new Error(`Something else is using port ${PORT}, or an old copy of Tapeline is stuck. Open Task Manager, Details tab, end Tapeline.exe, then start Tapeline again.`));
+    });
+  }
+  else fatal(e);
 });
-function openBrowser() {
-  if (env.NO_BROWSER || env.TAPELINE_RESTART) return;
+function openBrowser(force) {
+  if (env.NO_BROWSER || (env.TAPELINE_RESTART && !force)) return;
   const url = `http://localhost:${PORT}`;
   const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
   exec(cmd, () => {});

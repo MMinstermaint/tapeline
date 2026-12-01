@@ -26,10 +26,12 @@ function startUpdater({ version, repo, isSea, log }) {
         Object.assign(state, { latest: j.tag_name.replace(/^v/, ''), notes: (j.body || '').slice(0, 600), url: asset ? asset.browser_download_url : null });
         log(`Update available: v${state.latest}`);
       } else Object.assign(state, { latest: null, url: null });
-    } catch (e) { /* offline or rate limited: try again later */ }
+      state.checkError = '';
+    } catch (e) { state.checkError = e.message; /* offline or rate limited: try again later */ }
+    state.checkedAt = Date.now();
   }
   check();
-  setInterval(check, 30 * 60e3);
+  setInterval(check, 5 * 60e3); // every 5 minutes
 
   async function install() {
     if (!state.canSelfUpdate) throw new Error('Automatic updates only work in the Windows app');
@@ -48,7 +50,11 @@ function startUpdater({ version, repo, isSea, log }) {
       fs.renameSync(exe, old);          // Windows lets a running .exe be renamed
       fs.renameSync(fresh, exe);
       log('Update installed. Restarting...');
-      const child = spawn(exe, [], { cwd: dir, detached: true, stdio: 'ignore', env: { ...process.env, TAPELINE_RESTART: '1' } });
+      // start the new version in its own visible window (via "start" on Windows), then exit this one
+      const env = { ...process.env, TAPELINE_RESTART: '1' };
+      const child = process.platform === 'win32'
+        ? spawn('cmd.exe', ['/c', 'start', '"Tapeline"', `"${exe}"`], { cwd: dir, detached: true, stdio: 'ignore', env, windowsVerbatimArguments: true })
+        : spawn(exe, [], { cwd: dir, detached: true, stdio: 'ignore', env });
       child.unref();
       setTimeout(() => process.exit(0), 500);
     } catch (e) {

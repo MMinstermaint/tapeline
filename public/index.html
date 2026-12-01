@@ -275,6 +275,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <div class="row2"><label class="f">Track stocks from $<input type="number" id="sMin" step="0.1" min="0"></label><label class="f">up to $<input type="number" id="sMax" step="1" min="1"></label></div>
   <label class="f">"Running up" alert every time a stock climbs another (%)<input type="number" id="sRun" step="1" min="1" max="50"></label>
   <p class="help" id="sStatus"></p>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="help" id="sVer" style="margin:0"></span><button type="button" id="sCheck">Check for updates</button></div>
   <p class="err" id="sErr"></p>
   <div class="btns"><button type="button" id="sCancel">Cancel</button><button type="submit" class="primary" id="sSave">Save and connect</button></div>
 </form></dialog>
@@ -935,9 +936,18 @@ $('setBtn').onclick=async()=>{
     $('sPaper').checked=st.paper;$('sMin').value=st.minPrice;$('sMax').value=st.maxPrice;$('sRun').value=st.runStep||5;
     $('sStatus').textContent=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'&&st.floatStatus?' · Float: '+st.floatStatus:'');
   }catch(e){$('sErr').textContent='Could not reach the Tapeline app. Is its window still open?'}
+  $('sVer').textContent=appVersion?'You have Tapeline v'+appVersion+'.':'';
   syncKeyBox();$('setDlg').showModal();
 };
 $('sCancel').onclick=()=>$('setDlg').close();
+$('sCheck').onclick=async()=>{
+  $('sCheck').disabled=true;$('sVer').textContent='Checking...';
+  try{const r=await fetch('/api/update/check',{method:'POST',headers:{'X-Tapeline':'1'}});const j=await r.json();
+    $('sVer').textContent=j.error?`You have v${j.version}. Couldn't reach GitHub (${j.error}). Try again in a minute.`:j.latest?`You have v${j.version}. v${j.latest} is available: click the orange Update button at the top.`:`You have v${j.version}, the latest version.`;
+    if(j.latest)showUpdate({latest:j.latest,canSelf:true,notes:''});
+  }catch(e){$('sVer').textContent='Could not reach the Tapeline app. Is its window still open?'}
+  $('sCheck').disabled=false;
+};
 $('setForm').onsubmit=async e=>{
   e.preventDefault();$('sErr').textContent='';$('sSave').disabled=true;$('sSave').textContent='Connecting...';
   const v=srcVal();
