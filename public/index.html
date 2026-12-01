@@ -134,8 +134,11 @@ tr.flash{animation:fl 1.2s}
 .tag.halt{background:var(--down);color:#fff}
 .tag.res{background:var(--ink);color:var(--bg)}
 .tag.gap{background:var(--sel)}
-.news{display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;border-radius:4px;background:var(--sig);color:#fff;font-size:11px;font-weight:700}
-.news.bad{background:var(--down)}
+.fl{display:inline-flex;align-items:center;gap:2px;vertical-align:middle}
+.fl svg{width:17px;height:19px;display:block;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--fc) 55%,transparent))}
+.fl.f1{--fc:#ff3b30}.fl.f2{--fc:#ff8a00}.fl.f3{--fc:#ffd60a}.fl.f4{--fc:var(--mute)}
+.fl.f4 svg{filter:none;opacity:.55}
+.fl .dil{font:700 10px "JetBrains Mono",monospace;color:#fff;background:var(--down);border-radius:3px;padding:0 3px}
 .pil{display:inline-flex;gap:2px}
 .pil i{width:7px;height:12px;border-radius:2px;background:var(--line)}
 .pil i.on{background:var(--up)}
@@ -371,6 +374,16 @@ $('sndBtn').onclick=e=>{snd=!snd;e.target.setAttribute('aria-pressed',snd);e.tar
 $('voiceBtn').onclick=e=>{voice=!voice;e.target.setAttribute('aria-pressed',voice);e.target.textContent=voice?'Voice on':'Voice off';if(voice)say('Voice alerts on')};
 let paused=false;$('pauseBtn').onclick=e=>{paused=!paused;e.target.setAttribute('aria-pressed',paused);e.target.textContent=paused?'Resume':'Pause'};
 
+/* ---------- news flames: red = under an hour old, amber = 1 to 3 hours, yellow = 3 to 8 hours, grey = older ---------- */
+const FLAME='<svg viewBox="0 0 16 18" aria-hidden="true"><path fill="var(--fc)" d="M8.6 0.6c.4 2.6-.9 4.1-2.2 5.6C5 7.8 3.4 9.4 3.4 12.1 3.4 15 5.6 17.4 8.3 17.4s5-2.2 5-5.3c0-2.4-1.1-4-2.1-5.2-.2 1.3-.8 2.2-1.6 2.6.5-3.4-.4-6.6-1-8.9z"/><path fill="#fff" fill-opacity=".55" d="M8.3 9.6c.2 1.3-.5 2-1.1 2.7-.5.6-.8 1.1-.8 1.9 0 1.2.9 2 2 2s2-.9 2-2.2c0-1.6-1-2.6-2.1-4.4z"/></svg>';
+function newsAge(n){return Math.max(0,(simT-new Date(n.t).getTime())/3600e3)}
+function flame(n){
+  if(!n)return'';
+  const h=newsAge(n),k=h<1?1:h<3?2:h<8?3:4;
+  const age=h<1?Math.max(1,Math.round(h*60))+' min ago':h<48?h.toFixed(1)+' hours ago':Math.round(h/24)+' days ago';
+  return`<span class="fl f${k}" title="${esc(n.text)} (${age}${n.bad?', dilution risk':''})">${FLAME}${n.bad?'<span class="dil">D</span>':''}</span>`;
+}
+
 /* ---------- scanner columns and lists ---------- */
 const COLS={
  time:['Time (UK)','l',a=>timeStr(a.t)],
@@ -383,7 +396,7 @@ const COLS={
  vol:['Volume','n hide-s',s=>fmtVol(s.vol)],
  rv:['Rel vol','n',s=>{const r=rvol(s);return{h:r.toFixed(1)+'x',c:r>=10?'heat3':r>=5?'heat2':r>=2?'heat1':''}}],
  float:['Float','n',s=>{const f=s.float;return{h:fmtVol(f),c:f<20e6?'lowf':''}}],
- news:['News','n',s=>s.news?`<span class="news ${s.news.bad?'bad':''}" title="${esc(s.news.text)}">N</span>`:''],
+ news:['News','n',s=>flame(s.news)],
  pil:['Pillars','n hide-s',s=>{const n=pScore(s);return`<span class="pil" title="${n} of 5">${[0,1,2,3,4].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`}]};
 const TABS=[
  {id:'mom',name:'Momentum alerts',cols:['time','sym','alert','price','chg','c5','vol','rv','float','news','pil'],rows:()=>alerts.map(a=>({a,s:Object.assign(Object.create(bySym[a.sym]||{sym:a.sym,prev:a.price/(1+a.chg/100),float:a.float}),{price:a.price,vol:a.vol,c5:a.c5,rv:a.rv,news:a.news})})).filter(r=>pass(r.s)).slice(0,150)},
@@ -439,7 +452,7 @@ class DetailsView{
     this.el.innerHTML=`<div class="top"><span class="sym" style="font-size:20px">${esc(s.sym)}</span>${s.halted?'<span class="tag halt">Halted</span>':''}<span class="grow"></span><span class="big">${fmtP(s.price)}</span><span class="num ${c>=0?'up':'down'}" style="font-size:17px">${pct(c)}</span></div>
   <div class="num" style="display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12.5px;margin:6px 0 8px"><span>HOD ${fmtP(s.hod)}</span><span>LOD ${fmtP(s.lod)}</span><span>Prev ${fmtP(s.prev)}</span><span>Vol ${fmtVol(s.vol)}</span><span>Avg ${fmtVol(s.avg)}</span><span>Float ${fmtVol(s.float)}</span></div>
   <ul class="plist">${pillars(s).map(p=>`<li><span class="${p.ok?'ok':'no'}">${p.ok?'✓':'–'}</span><span>${p.k}</span><span class="num">${esc(p.v)}</span></li>`).join('')}</ul>
-  ${s.news?`<div class="hl"><small>${esc(s.news.cat)} · ${timeStr(s.news.t)}${s.news.bad?' · dilution risk':''}</small>${esc(s.news.text)}</div>`:'<div class="hl"><small>News</small>No headline today</div>'}`;
+  ${s.news?`<div class="hl"><small>${flame(s.news)} ${esc(s.news.cat)} · ${timeStr(s.news.t)}${s.news.bad?' · dilution risk':''}</small>${esc(s.news.text)}</div>`:'<div class="hl"><small>News</small>No headline today</div>'}`;
   }
 }
 
@@ -448,8 +461,8 @@ class NewsView{
   init(p,api){this.api=api;this.update()}
   update(){
     const items=stocks.filter(s=>s.news&&s.news.text).sort((a,b)=>new Date(b.news.t)-new Date(a.news.t)).slice(0,150);
-    const cs=cur(this),sig=items.map(s=>s.sym+s.news.t+s.price).join()+cs;if(sig===this.sig)return;this.sig=sig;
-    this.el.querySelector('tbody').innerHTML=items.map(s=>`<tr data-s="${esc(s.sym)}" class="${s.sym===cs?'sel':''}"><td class="l num">${hhmm(s.news.t)}</td><td class="l"><span class="sym">${esc(s.sym)}</span></td><td class="n ${chg(s)>=0?'up':'down'}">${pct(chg(s))}</td><td class="txt">${s.news.bad?'<span class="tag halt">Dilution</span> ':''}${esc(s.news.text)}</td></tr>`).join('');
+    const cs=cur(this),sig=items.map(s=>s.sym+s.news.t+s.price).join()+cs+Math.floor(simT/60000);if(sig===this.sig)return;this.sig=sig;
+    this.el.querySelector('tbody').innerHTML=items.map(s=>`<tr data-s="${esc(s.sym)}" class="${s.sym===cs?'sel':''}"><td class="l num">${hhmm(s.news.t)}</td><td class="l"><span class="sym">${esc(s.sym)}</span></td><td class="n ${chg(s)>=0?'up':'down'}">${pct(chg(s))}</td><td class="txt">${flame(s.news)} ${esc(s.news.text)}</td></tr>`).join('');
     this.el.querySelector('.empty').hidden=items.length>0;
   }
 }
