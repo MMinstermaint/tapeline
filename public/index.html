@@ -161,7 +161,20 @@ td.txt{white-space:normal;text-align:left;min-width:200px;line-height:1.35}
 .tfs button:first-child{border-radius:6px 0 0 6px;margin-left:0}
 .tfs button:last-child{border-radius:0 6px 6px 0}
 .symIn{width:92px;font:600 14px "JetBrains Mono",monospace;text-transform:uppercase;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-height:28px}
-.lnk[aria-pressed=true]{background:color-mix(in srgb,var(--sig) 18%,var(--panel));border-color:var(--sig);color:var(--ink)}
+.tlt{display:flex;align-items:center;gap:7px;height:100%;padding:0 6px 0 10px;white-space:nowrap}
+.ldot{width:13px;height:13px;border-radius:50%;flex:none;cursor:pointer;border:2px solid var(--lc,var(--mute));background:var(--lc,transparent);box-shadow:0 0 0 2px transparent}
+.ldot:hover{box-shadow:0 0 0 3px color-mix(in srgb,var(--lc,var(--mute)) 35%,transparent)}
+.ldot.none{background:transparent;border-style:dashed}
+.tlt .tx{border:0;background:transparent;min-height:0;height:20px;width:20px;padding:0;color:var(--mute);border-radius:4px;display:grid;place-items:center;font-size:15px;line-height:1}
+.tlt .tx:hover{background:var(--line);color:var(--ink)}
+.tlt.lc{box-shadow:inset 0 -2px 0 var(--lc)}
+.pv.lc{box-shadow:inset 0 2px 0 var(--lc)}
+#pal{position:fixed;z-index:3000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;box-shadow:0 6px 20px rgba(0,0,0,.3);display:grid;gap:4px;min-width:200px}
+#pal[hidden]{display:none}
+#pal b{font-size:12.5px;color:var(--mute);font-weight:500;padding:0 4px 2px}
+#pal button{display:flex;align-items:center;gap:9px;border:0;background:transparent;min-height:30px;text-align:left;padding:3px 8px}
+#pal button:hover,#pal button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
+#pal button .ldot{pointer-events:none}
 .cbox{position:relative;flex:1;min-height:140px}
 .cmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);z-index:6;background:var(--panel);text-align:center;padding:20px}
 .cmsg[hidden]{display:none}
@@ -223,6 +236,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <div id="dock"></div>
 <div class="foot wrap"><span>Drag a panel's tab to move it, or onto another panel's edge to dock it. The <b>⧉</b> button on a panel pops it out into its own window for another monitor.</span><span class="grow"></span><span id="ver"></span></div>
 <span id="probe"></span>
+<div id="pal" hidden></div>
 
 <dialog id="setDlg"><form id="setForm" method="dialog">
   <h3>Settings</h3>
@@ -278,7 +292,12 @@ const hhmm=d=>new Date(d).toLocaleTimeString('en-GB',{timeZone:'Europe/London',h
 const uid=p=>p+'-'+Math.random().toString(36).slice(2,8);
 
 /* ---------- state streamed from the Tapeline server ---------- */
-let stocks=[],bySym={},simT=Date.now(),selSym=LS.get('tl-sel',null);
+let stocks=[],bySym={},simT=Date.now();
+// colour link groups: every panel has a colour, and panels with the same colour show the same stock
+const LINKS=[{k:'red',n:'Red',c:'#ef5b61'},{k:'green',n:'Green',c:'#35c47a'},{k:'blue',n:'Blue',c:'#5b9bff'},{k:'yellow',n:'Yellow',c:'#e5b31e'},{k:'purple',n:'Purple',c:'#b07cff'}];
+const LCOL=k=>(LINKS.find(l=>l.k===k)||{}).c;
+const sel=(()=>{const v=LS.get('tl-sel',null);return v&&typeof v==='object'?v:typeof v==='string'?{red:v}:{}})();
+const cur=v=>v.color==='none'?v.pin:sel[v.color];
 const chartBars={},rowCache={};
 const getRow=sym=>sym?(bySym[sym]||rowCache[sym]||null):null;
 
@@ -373,8 +392,9 @@ class ScannerView{
     this.q('.tabs').innerHTML=TABS.map(t=>`<button data-t="${t.id}" aria-pressed="${t.id===this.tab}">${t.name}<span class="c">${t.rows().length}</span></button>`).join('');
     this.q('thead').innerHTML='<tr>'+T.cols.map(c=>`<th class="${COLS[c][1]==='l'?'l':COLS[c][1].replace('n','')}">${COLS[c][0]}</th>`).join('')+'</tr>';
     const rows=T.rows();
-    if(!selSym&&rows[0])select(rows[0].s.sym,false);
-    this.q('tbody').innerHTML=rows.map(({a,s})=>`<tr data-s="${esc(s.sym)}" class="${s.sym===selSym?'sel':''} ${a&&a.fresh?'flash':''}">`+T.cols.map(c=>{
+    if(!sel[this.color]&&rows[0])select(rows[0].s.sym,this.color,false);
+    const cs=sel[this.color];
+    this.q('tbody').innerHTML=rows.map(({a,s})=>`<tr data-s="${esc(s.sym)}" class="${s.sym===cs?'sel':''} ${a&&a.fresh?'flash':''}">`+T.cols.map(c=>{
       const out=(c==='time'||c==='alert')?COLS[c][2](a):COLS[c][2](s);
       const o=typeof out==='object'?out:{h:out,c:''};
       return`<td class="${COLS[c][1]} ${o.c}">${o.h}</td>`}).join('')+'</tr>').join('');
@@ -386,7 +406,7 @@ class DetailsView{
   constructor(){this.kind='details';this.el=el('pv pad')}
   init(p,api){this.api=api;this.update()}
   update(){
-    const s=getRow(selSym);
+    const s=getRow(cur(this));
     if(!s){this.el.innerHTML='<div class="empty">Click a stock in the scanner to see its details.</div>';return}
     const c=chg(s);
     this.el.innerHTML=`<div class="top"><span class="sym" style="font-size:20px">${esc(s.sym)}</span>${s.halted?'<span class="tag halt">Halted</span>':''}<span class="grow"></span><span class="big">${fmtP(s.price)}</span><span class="num ${c>=0?'up':'down'}" style="font-size:17px">${pct(c)}</span></div>
@@ -401,8 +421,8 @@ class NewsView{
   init(p,api){this.api=api;this.update()}
   update(){
     const items=stocks.filter(s=>s.news&&s.news.text).sort((a,b)=>new Date(b.news.t)-new Date(a.news.t)).slice(0,150);
-    const sig=items.map(s=>s.sym+s.news.t+s.price).join()+selSym;if(sig===this.sig)return;this.sig=sig;
-    this.el.querySelector('tbody').innerHTML=items.map(s=>`<tr data-s="${esc(s.sym)}" class="${s.sym===selSym?'sel':''}"><td class="l num">${hhmm(s.news.t)}</td><td class="l"><span class="sym">${esc(s.sym)}</span></td><td class="n ${chg(s)>=0?'up':'down'}">${pct(chg(s))}</td><td class="txt">${s.news.bad?'<span class="tag halt">Dilution</span> ':''}${esc(s.news.text)}</td></tr>`).join('');
+    const cs=cur(this),sig=items.map(s=>s.sym+s.news.t+s.price).join()+cs;if(sig===this.sig)return;this.sig=sig;
+    this.el.querySelector('tbody').innerHTML=items.map(s=>`<tr data-s="${esc(s.sym)}" class="${s.sym===cs?'sel':''}"><td class="l num">${hhmm(s.news.t)}</td><td class="l"><span class="sym">${esc(s.sym)}</span></td><td class="n ${chg(s)>=0?'up':'down'}">${pct(chg(s))}</td><td class="txt">${s.news.bad?'<span class="tag halt">Dilution</span> ':''}${esc(s.news.text)}</td></tr>`).join('');
     this.el.querySelector('.empty').hidden=items.length>0;
   }
 }
@@ -411,7 +431,7 @@ class HaltsView{
   constructor(){this.kind='halts';this.el=el('pv','<div class="scroll"><table><thead><tr><th class="l">Time (UK)</th><th class="l">Symbol</th><th class="l">Status</th><th>Price</th></tr></thead><tbody></tbody></table></div>')}
   init(p,api){this.api=api;this.update()}
   update(){
-    this.el.querySelector('tbody').innerHTML=halts.length?halts.map(h=>`<tr data-s="${esc(h.sym)}" class="${h.sym===selSym?'sel':''}"><td class="l num">${timeStr(h.t)}</td><td class="l"><span class="sym">${esc(h.sym)}</span></td><td class="l"><span class="tag ${h.kind==='Halted'?'halt':'res'}">${h.kind}${h.code?' '+h.code:''}</span></td><td class="n">${fmtP(h.price)}</td></tr>`).join(''):'<tr><td class="l" colspan="4" style="color:var(--mute)">No halts yet today</td></tr>';
+    this.el.querySelector('tbody').innerHTML=halts.length?halts.map(h=>`<tr data-s="${esc(h.sym)}" class="${h.sym===cur(this)?'sel':''}"><td class="l num">${timeStr(h.t)}</td><td class="l"><span class="sym">${esc(h.sym)}</span></td><td class="l"><span class="tag ${h.kind==='Halted'?'halt':'res'}">${h.kind}${h.code?' '+h.code:''}</span></td><td class="n">${fmtP(h.price)}</td></tr>`).join(''):'<tr><td class="l" colspan="4" style="color:var(--mute)">No halts yet today</td></tr>';
     if(this.api){const n=halts.filter(h=>h.kind==='Halted').length;this.api.setTitle(n?`Halts (${n})`:'Halts')}
   }
 }
@@ -477,39 +497,38 @@ const fmtSpan=sec=>{sec=Math.round(sec);const h=Math.floor(sec/3600),m=Math.floo
 
 class ChartView{
   constructor(){this.kind='chart';
-    this.el=el('pv',`<div class="ctl"><input class="symIn" maxlength="10" spellcheck="false" autocomplete="off" placeholder="Symbol" title="Type a symbol and press Enter to keep this chart on that stock"><button class="lnk" title="Linked: this chart follows whatever you click in the scanner. Turn it off (or type a symbol) to keep this chart on one stock.">Link</button><span class="tfs"></span><span class="grow"></span><span class="menuWrap"><button class="indBtn" aria-expanded="false">Indicators</button><div class="indMenu" hidden>
+    this.el=el('pv',`<div class="ctl"><input class="symIn" maxlength="10" spellcheck="false" autocomplete="off" placeholder="Symbol" title="Type a symbol and press Enter to keep this chart on that stock"><span class="tfs"></span><span class="grow"></span><span class="menuWrap"><button class="indBtn" aria-expanded="false">Indicators</button><div class="indMenu" hidden>
 <label><input type="checkbox" value="vwap"><i style="background:#d4a017"></i>VWAP</label>
 <label><input type="checkbox" value="e9"><i style="background:#3d7eff"></i>9 EMA</label>
 <label><input type="checkbox" value="e20"><i style="background:#9aa0a6"></i>20 EMA</label>
 <label><input type="checkbox" value="e200"><i style="background:#b04fd8"></i>200 EMA</label>
 <label><input type="checkbox" value="vol"><i style="background:var(--mute)"></i>Volume</label>
 <label><input type="checkbox" value="macd"><i style="background:linear-gradient(90deg,#3d7eff 50%,#ff7a2f 50%)"></i>MACD panel</label>
-</div></span><button class="autoBtn" title="Fit the chart to the latest candles">Auto</button></div><div class="cbox"><div class="cmsg"></div></div><div class="chint">Alt + click to measure. Esc or a normal click clears it.</div>`);
+</div></span><button class="autoBtn" title="Auto: the price scale keeps fitting the candles on screen while you scroll or zoom, and new candles stay in view. Click again to turn it off.">Auto</button></div><div class="cbox"><div class="cmsg"></div></div><div class="chint">Alt + click to measure. Esc or a normal click clears it.</div>`);
     this.q=s=>this.el.querySelector(s);this.box=this.q('.cbox');this.msgEl=this.q('.cmsg');
     this.chart=null;this.key='';this.view='';this.lastD=null;this.hover=null;this.mStart=this.mEnd=null;this.mLive=false;this.mDown=null;
     const inp=this.q('.symIn');
-    inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const v=inp.value.trim().toUpperCase().replace(/[^A-Z0-9.\-]/g,'');if(v){this.pin=v;this.link=false}else this.link=true;inp.blur();this.changed()}else if(e.key==='Escape'){inp.value=this.sym()||'';inp.blur()}});
+    inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const v=inp.value.trim().toUpperCase().replace(/[^A-Z0-9.\-]/g,'');if(v){if(this.color==='none')this.pin=v;else{select(v,this.color);inp.blur();return}}inp.blur();this.changed()}else if(e.key==='Escape'){inp.value=this.sym()||'';inp.blur()}});
     inp.addEventListener('blur',()=>inp.value=this.sym()||'');
-    this.q('.lnk').onclick=()=>{this.link=!this.link;if(!this.link)this.pin=selSym||this.pin;this.changed()};
     this.q('.tfs').innerHTML=TFS.map(t=>`<button data-tf="${t.k}" title="${t.l} candles">${t.l}</button>`).join('');
     this.el.querySelectorAll('[data-tf]').forEach(b=>b.onclick=()=>{this.tf=b.dataset.tf;this.changed()});
     const menu=this.q('.indMenu');
     this.q('.indBtn').onclick=e=>{e.stopPropagation();menu.hidden=!menu.hidden;this.q('.indBtn').setAttribute('aria-expanded',!menu.hidden)};
     document.addEventListener('click',this.docClick=e=>{if(!this.el.contains(e.target)||!e.target.closest('.menuWrap'))menu.hidden=true});
     menu.querySelectorAll('input').forEach(c=>c.onchange=()=>{this.ind[c.value]=c.checked;LS.set('tl-ind',this.ind);this.applyInd();this.persist()});
-    this.q('.autoBtn').onclick=()=>this.fit();
+    this.q('.autoBtn').onclick=()=>{this.auto=!this.auto;this.applyAuto();if(this.auto)this.fit();this.persist()};
     this.hookMeasure();
   }
-  init(p,api){this.api=api;this.link=p.link!==false;this.pin=p.sym||null;this.tf=TF(p.tf==null?60:p.tf).k;this.ind=Object.assign({},DEF_IND,p.ind||{});this.syncCtl();this.update()}
-  sym(){return this.link?selSym:this.pin}
-  persist(){if(this.api){this.api.updateParameters({link:this.link,sym:this.pin,tf:this.tf,ind:this.ind});saveLayout()}}
+  init(p,api){this.api=api;this.pin=p.sym||null;this.tf=TF(p.tf==null?60:p.tf).k;this.auto=p.auto!==false;this.ind=Object.assign({},DEF_IND,p.ind||{});this.syncCtl();this.update()}
+  sym(){return cur(this)}
+  persist(){if(this.api){this.api.updateParameters({color:this.color,sym:this.pin,tf:this.tf,ind:this.ind,auto:this.auto});saveLayout()}}
   changed(){this.syncCtl();this.persist();syncSubs();this.key='';this.update()}
   syncCtl(){
     const s=this.sym();if(document.activeElement!==this.q('.symIn'))this.q('.symIn').value=s||'';
-    const l=this.q('.lnk');l.setAttribute('aria-pressed',this.link);l.textContent=this.link?'Linked':'Link';
     this.el.querySelectorAll('[data-tf]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tf===this.tf));
     this.el.querySelectorAll('.indMenu input').forEach(c=>c.checked=!!this.ind[c.value]);
-    if(this.api)this.api.setTitle(s?(this.link?s:s+' (pinned)'):'Chart');
+    this.q('.autoBtn').setAttribute('aria-pressed',!!this.auto);
+    if(this.api)this.api.setTitle(s?(this.color==='none'?s+' (not linked)':s):'Chart');
   }
   msg(t){this.msgEl.hidden=!t;if(t)this.msgEl.textContent=t}
   initChart(){
@@ -527,9 +546,9 @@ class ChartView{
     this.legend=el('legend');this.box.appendChild(this.legend);
     this.mEl=el('measure');this.box.appendChild(this.mEl);
     c.subscribeCrosshairMove(p=>{this.hover=p&&p.time!=null?p.time:null;this.showLegend()});
-    c.timeScale().subscribeVisibleLogicalRangeChange(()=>this.drawMeasure());
+    c.timeScale().subscribeVisibleLogicalRangeChange(()=>{this.keepAuto();this.drawMeasure()});
     this.ro=new ResizeObserver(()=>this.drawMeasure());this.ro.observe(this.box);
-    this.theme();this.applyInd();
+    this.theme();this.applyInd();this.applyAuto();
     return true;
   }
   theme(){const c=this.chart;if(!c)return;const line=cssCol('--line');
@@ -563,6 +582,17 @@ class ChartView{
     if(parts.length)h+='<br>'+parts.join(' ');
     if(this.ind.macd&&d.ml[i])h+=`<br><span style="color:var(--mute)">MACD</span> <span style="color:#3d7eff">${d.ml[i].value.toFixed(4)}</span> <span style="color:#ff7a2f">${d.ms[i].value.toFixed(4)}</span> <span style="color:${d.mh[i].value>=0?'var(--up)':'var(--down)'}">${d.mh[i].value.toFixed(4)}</span>`;
     this.legend.innerHTML=h;
+  }
+  applyAuto(){
+    this.q('.autoBtn').setAttribute('aria-pressed',!!this.auto);
+    if(!this.chart)return;
+    this.chart.applyOptions({handleScale:{axisPressedMouseMove:{time:true,price:!this.auto},axisDoubleClickReset:true},timeScale:{shiftVisibleRangeOnNewBar:true}});
+    if(this.auto)this.keepAuto();
+  }
+  keepAuto(){
+    if(!this.auto||!this.chart)return;
+    this.cS.priceScale().applyOptions({autoScale:true});
+    if(this.mL)this.mL.priceScale().applyOptions({autoScale:true});
   }
   fit(){
     if(!this.chart||!this.lastD)return;
@@ -601,6 +631,7 @@ class ChartView{
       if(s&&this.hodL)this.hodL.applyOptions({price:s.hod});
       this.drawMeasure();
     }
+    this.keepAuto();
     this.showLegend();
   }
   /* measure tool: Alt + click, then move or drag */
@@ -636,6 +667,31 @@ window.addEventListener('keydown',e=>{if(e.key==='Escape')views.forEach(v=>v.kin
 const reTheme=()=>views.forEach(v=>v.theme&&v.theme());
 try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',reTheme);new MutationObserver(reTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})}catch(e){}
 
+/* ---------- link colours ---------- */
+const tabEls=new Map();
+function paintLink(v){
+  let id=null;views.forEach((x,k)=>{if(x===v)id=k});
+  const c=LCOL(v.color),t=id&&tabEls.get(id);
+  for(const n of [v.el,t])if(n){n.style.setProperty('--lc',c||'');n.classList.toggle('lc',!!c)}
+  if(t){const d=t.querySelector('.ldot');d.classList.toggle('none',!c);d.title=(c?LINKS.find(l=>l.k===v.color).n+' link':'Not linked')+'. Panels with the same colour show the same stock. Click to change.'}
+}
+function setColor(id,color){
+  const v=views.get(id);if(!v)return;
+  if(v.kind==='chart'&&color==='none')v.pin=cur(v);
+  v.color=color;paintLink(v);
+  const panel=dock&&dock.getPanel(id);if(panel)panel.api.updateParameters({color});saveLayout();
+  if(v.kind==='chart'){v.key='';v.changed()}else v.update();
+  syncSubs();
+}
+function openPalette(id,anchor){
+  const v=views.get(id);if(!v)return;
+  const pal=$('pal'),opts=LINKS.concat(v.kind==='chart'?[{k:'none',n:'Not linked (stays on one stock)'}]:[]);
+  pal.innerHTML='<b>Link colour</b>'+opts.map(o=>`<button data-c="${o.k}" aria-pressed="${o.k===v.color}"><span class="ldot ${o.c?'':'none'}" style="--lc:${o.c||''}"></span>${o.n}${o.c&&sel[o.k]?` <span class="num" style="color:var(--mute);margin-left:auto">${esc(sel[o.k])}</span>`:''}</button>`).join('');
+  const r=anchor.getBoundingClientRect();pal.style.left=Math.min(r.left,innerWidth-220)+'px';pal.style.top=(r.bottom+6)+'px';pal.hidden=false;
+  pal.onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;pal.hidden=true;setColor(id,b.dataset.c)};
+}
+document.addEventListener('click',e=>{if(!e.target.closest('#pal')&&!e.target.closest('.ldot'))$('pal').hidden=true});
+
 /* ---------- the dockable workspace ---------- */
 const KINDS={scanner:[ScannerView,'Scanner'],chart:[ChartView,'Chart'],details:[DetailsView,'Stock details'],news:[NewsView,'News'],halts:[HaltsView,'Halts']};
 const DV=window['dockview-core'];
@@ -654,7 +710,7 @@ function addPanel(kind,params,position){
 function defaultLayout(){
   dock.clear();
   const sc=dock.addPanel({id:uid('scanner'),component:'scanner',title:'Scanner',params:{tab:'mom'}});
-  const ch=dock.addPanel({id:uid('chart'),component:'chart',title:'Chart',params:{link:true,tf:60},position:{referencePanel:sc.id,direction:'right'}});
+  const ch=dock.addPanel({id:uid('chart'),component:'chart',title:'Chart',params:{color:'red',tf:60},position:{referencePanel:sc.id,direction:'right'}});
   const de=dock.addPanel({id:uid('details'),component:'details',title:'Stock details',position:{referencePanel:ch.id,direction:'below'}});
   const nw=dock.addPanel({id:uid('news'),component:'news',title:'News',position:{referencePanel:sc.id,direction:'below'}});
   dock.addPanel({id:uid('halts'),component:'halts',title:'Halts',position:{referencePanel:nw.id,direction:'right'}});
@@ -673,7 +729,7 @@ function startDock(){
     theme:DV.themeAbyss,className:'tl-dock',
     createComponent:({id,name})=>{
       const K=KINDS[name]||KINDS.details,v=new K[0]();views.set(id,v);
-      return{element:v.el,init:p=>{v.init(p.params||{},p.api);syncSubs()},dispose:()=>{v.dispose&&v.dispose();views.delete(id);syncSubs()}};
+      return{element:v.el,init:p=>{const pr=p.params||{};v.color=pr.color||(name==='chart'&&pr.link===false?'none':'red');paintLink(v);v.init(pr,p.api);syncSubs()},dispose:()=>{v.dispose&&v.dispose();views.delete(id);syncSubs()}};
     },
     createRightHeaderActionComponent:group=>{
       const e=el('gact',`<button data-a="max" title="Fill the window with this panel (click again to restore)">${ICON_MAX}</button><button data-a="pop" title="Pop out into its own window, for another monitor">${ICON_POP}</button>`+(isMain?'':`<button data-a="back" title="Send back to the main Tapeline window">${ICON_BACK}</button>`));
@@ -681,6 +737,21 @@ function startDock(){
         if(b.dataset.a==='pop')popOut(p);else if(b.dataset.a==='back')sendBack(p);
         else{try{p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}catch(_){}}});
       return{element:e,init(){},dispose(){}};
+    },
+    defaultTabComponent:'tl',
+    createTabComponent:()=>{
+      const e=el('tlt','<span class="ldot" title="Link colour: panels with the same colour show the same stock. Click to change."></span><span class="tt"></span><button class="tx" title="Close">×</button>');
+      return{element:e,init:p=>{
+        const id=p.api.id,tt=e.querySelector('.tt');tt.textContent=p.title||'';
+        p.api.onDidTitleChange(t=>tt.textContent=t.title);
+        e.querySelector('.tx').addEventListener('click',ev=>{ev.stopPropagation();p.api.close()});
+        e.querySelector('.tx').addEventListener('pointerdown',ev=>ev.stopPropagation());
+        const dot=e.querySelector('.ldot');
+        dot.addEventListener('pointerdown',ev=>ev.stopPropagation());
+        dot.addEventListener('mousedown',ev=>ev.stopPropagation());
+        dot.addEventListener('click',ev=>{ev.stopPropagation();openPalette(id,dot)});
+        tabEls.set(id,e);const v=views.get(id);if(v)paintLink(v);
+      },dispose(){}};
     },
     createWatermarkComponent:()=>{const e=el('wm','Nothing here yet. Use <b>+ Chart</b> or <b>Panels</b> at the top to add something.');return{element:e,init(){},dispose(){}}},
   });
@@ -702,7 +773,7 @@ function openWin(id,w,h){
 }
 function popOut(panel){
   const v=views.get(panel.id);
-  const params=Object.assign({},panel.params||{},v&&v.kind==='chart'?{link:v.link,sym:v.pin,tf:v.tf,ind:v.ind}:{},v&&v.kind==='scanner'?{tab:v.tab}:{});
+  const params=Object.assign({},panel.params||{},v?{color:v.color}:{},v&&v.kind==='chart'?{sym:v.pin,tf:v.tf,ind:v.ind,auto:v.auto}:{},v&&v.kind==='scanner'?{tab:v.tab}:{});
   const r=panel.group.element.getBoundingClientRect();
   const id=uid('w');
   LS.set('tl-seed-'+id,[{component:panel.api.component,title:panel.title,params}]);
@@ -713,7 +784,7 @@ function popOut(panel){
 }
 function sendBack(panel){
   const v=views.get(panel.id);
-  const params=Object.assign({},panel.params||{},v&&v.kind==='chart'?{link:v.link,sym:v.pin,tf:v.tf,ind:v.ind}:{},v&&v.kind==='scanner'?{tab:v.tab}:{});
+  const params=Object.assign({},panel.params||{},v?{color:v.color}:{},v&&v.kind==='chart'?{sym:v.pin,tf:v.tf,ind:v.ind,auto:v.auto}:{},v&&v.kind==='scanner'?{tab:v.tab}:{});
   if(!bc){return}
   bc.postMessage({type:'adopt',panel:{component:panel.api.component,title:panel.title,params}});
   panel.api.close();
@@ -722,7 +793,7 @@ const alive={};
 function checkReopen(){if(!isMain)return;const gone=wins().filter(id=>!alive[id]||Date.now()-alive[id]>6000);$('reopenBtn').hidden=!gone.length;$('reopenBtn').textContent=`Reopen pop-out windows (${gone.length})`}
 $('reopenBtn').onclick=()=>{wins().filter(id=>!alive[id]||Date.now()-alive[id]>6000).forEach(id=>{if(!LS.get('tl-layout-'+id,null)&&!LS.get('tl-seed-'+id,null)){forgetWin(id);return}openWin(id)});$('panelMenu').hidden=true;setTimeout(checkReopen,1500)};
 if(bc)bc.onmessage=e=>{const m=e.data||{};
-  if(m.type==='select'){select(m.sym,false)}
+  if(m.type==='select'){select(m.sym,m.color||'red',false)}
   else if(m.type==='alive'){alive[m.w]=Date.now()}
   else if(m.type==='adopt'&&isMain&&dock){const p=m.panel;if(KINDS[p.component])dock.addPanel({id:uid(p.component),component:p.component,title:p.title||KINDS[p.component][1],params:p.params||{},floating:false});saveLayout();window.focus()}
 };
@@ -733,7 +804,7 @@ if(isMain)setInterval(checkReopen,3000);
 $('addChart').onclick=()=>{
   const charts=dock.panels.filter(p=>p.api.component==='chart');
   const last=charts[charts.length-1];
-  addPanel('chart',{link:!charts.length,sym:charts.length?selSym:null,tf:60},last?{referencePanel:last.id,direction:'right'}:{direction:'right'});
+  addPanel('chart',charts.length?{color:'none',sym:sel.red||Object.values(sel)[0]||null,tf:60}:{color:'red',tf:60},last?{referencePanel:last.id,direction:'right'}:{direction:'right'});
 };
 $('panelBtn').onclick=e=>{e.stopPropagation();const m=$('panelMenu');m.hidden=!m.hidden;$('panelBtn').setAttribute('aria-expanded',!m.hidden);checkReopen()};
 document.addEventListener('click',e=>{if(!e.target.closest('#panelMenu'))$('panelMenu').hidden=true});
@@ -741,16 +812,17 @@ document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const k=b.data
 $('resetBtn').onclick=()=>{if(dock){dock.clear();if(isMain)defaultLayout()}$('panelMenu').hidden=true};
 
 /* ---------- selection, shared by every panel and window ---------- */
-function select(sym,share=true){
-  if(!sym||sym===selSym)return;selSym=sym;
-  if(share&&bc)bc.postMessage({type:'select',sym});
-  LS.set('tl-sel',sym);
+function select(sym,color='red',share=true){
+  if(!sym||!LCOL(color)||sel[color]===sym)return;sel[color]=sym;
+  if(share&&bc)bc.postMessage({type:'select',sym,color});
+  LS.set('tl-sel',sel);
   syncSubs();
-  document.querySelectorAll('tr.sel').forEach(x=>x.classList.remove('sel'));
-  document.querySelectorAll(`tr[data-s="${CSS.escape(sym)}"]`).forEach(x=>x.classList.add('sel'));
-  views.forEach(v=>{if(v.kind!=='scanner')v.update()});
+  views.forEach(v=>{if(v.color!==color)return;
+    if(v.kind==='scanner'){v.el.querySelectorAll('tr.sel').forEach(x=>x.classList.remove('sel'));v.el.querySelectorAll(`tr[data-s="${CSS.escape(sym)}"]`).forEach(x=>x.classList.add('sel'))}
+    else v.update()});
 }
-document.addEventListener('click',e=>{const r=e.target.closest('tr[data-s]');if(r)select(r.dataset.s)});
+// a click on a stock selects it for the colour of the panel it was clicked in
+document.addEventListener('click',e=>{const r=e.target.closest('tr[data-s]');if(!r)return;for(const v of views.values())if(v.el.contains(r)){select(r.dataset.s,v.color);return}});
 
 function renderAll(){
   views.forEach(v=>{try{v.update()}catch(e){console.error(e)}});
@@ -788,8 +860,8 @@ $('updBtn').onclick=async()=>{
 function send(m){if(ws&&ws.readyState===1){ws.send(JSON.stringify(m));return true}return false}
 // tell the server which symbols this window has charts or details open for
 function syncSubs(force){
-  const want=new Set();if(selSym)want.add(selSym);
-  views.forEach(v=>{if(v.kind==='chart'){const s=v.sym();if(s)want.add(s)}});
+  const want=new Set();
+  views.forEach(v=>{const s=cur(v);if(s)want.add(s)});
   const added=[...want].filter(s=>force||!subs.has(s));
   const same=!force&&!added.length&&want.size===subs.size;
   if(same)return;
