@@ -844,7 +844,7 @@ $('setForm').onsubmit=async e=>{
   e.preventDefault();$('sErr').textContent='';$('sSave').disabled=true;$('sSave').textContent='Connecting...';
   const v=srcVal();
   try{const rr=await api('POST',{feed:v==='demo'?'demo':'alpaca',alpacaFeed:v==='demo'?undefined:v,alpacaKey:$('sKey').value,alpacaSecret:$('sSecret').value,paper:$('sPaper').checked,fmpKey:$('sFmp').value,minPrice:$('sMin').value,maxPrice:$('sMax').value,runStep:$('sRun').value});
-    $('setDlg').close();if(rr.restart)$('feedName').textContent=v==='demo'?'Starting demo...':'Connecting to Alpaca, loading stock list (1 to 2 minutes)...';
+    $('setDlg').close();if(rr.restart)$('feedName').textContent=v==='demo'?'Starting demo...':'Connecting to Alpaca, loading stock list...';
   }catch(err){$('sErr').textContent=err.message}
   $('sSave').disabled=false;$('sSave').textContent='Save and connect';
 };

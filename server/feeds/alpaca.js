@@ -8,6 +8,14 @@ const DATA = 'https://data.alpaca.markets';
 const EXCHANGES = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS']);
 const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fs = require('fs');
+const path = require('path');
+// run fn over items, a few at a time (Alpaca allows plenty of requests per minute on the paid plan)
+async function pmap(items, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } }));
+  return out;
+}
 
 async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: false, sockets: [] }) {
   const H = { 'APCA-API-KEY-ID': cfg.key, 'APCA-API-SECRET-KEY': cfg.secret };
@@ -31,17 +39,26 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     }
   }
 
-  // 1. Universe: active, tradable US stocks on the main exchanges
-  log('Loading stock list from Alpaca...');
-  const assets = await get(`${trading}/v2/assets?status=active&asset_class=us_equity`);
-  const syms = assets.filter(a => a.tradable && EXCHANGES.has(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const cacheFile = cfg.cacheDir ? path.join(cfg.cacheDir, 'daycache.json') : null;
+  let cache = {};
+  try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); if (c.date === today && c.feed === feed) cache = c; } catch {}
+  const saveCache = () => { if (!cacheFile) return; try { fs.writeFileSync(cacheFile, JSON.stringify({ ...cache, date: today, feed })); } catch {} };
+
+  // 1. Universe: active, tradable US stocks on the main exchanges (cached for the day)
+  let syms = cache.syms;
+  if (!syms) {
+    log('Loading stock list from Alpaca...');
+    const assets = await get(`${trading}/v2/assets?status=active&asset_class=us_equity`);
+    syms = assets.filter(a => a.tradable && EXCHANGES.has(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
+    cache.syms = syms; saveCache();
+  }
   log(`${syms.length} symbols. Loading snapshots...`);
 
   // 2. Snapshots: previous close and today's numbers so far
   const universe = [];
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   async function loadSnapshots(list) {
-    for (const part of chunk(list, 400)) {
+    await pmap(chunk(list, 400), 6, async part => {
       const snap = await get(`${DATA}/v2/stocks/snapshots?symbols=${part.join(',')}&feed=${feed}`);
       for (const [sym, x] of Object.entries(snap)) {
         const prev = x.prevDailyBar && x.prevDailyBar.c;
@@ -54,23 +71,33 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
         engine.setRef(sym, ref);
         if (!universe.includes(sym)) universe.push(sym);
       }
-    }
+    });
   }
   await loadSnapshots(syms);
-  log(`${universe.length} symbols between $${cfg.minPrice} and $${cfg.maxPrice}. Loading 30 day average volume...`);
+  // the scanner shows stocks from here on; everything below fills in while prices stream
 
-  // 3. Average daily volume over the last ~20 sessions
-  const start = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
-  for (const part of chunk(universe, 200)) {
-    const vols = {};
-    let token = '';
-    do {
-      const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Day&start=${start}&limit=10000&adjustment=split&feed=${feed}${token ? '&page_token=' + token : ''}`);
-      for (const [sym, bars] of Object.entries(j.bars || {})) for (const b of bars) if (b.t.slice(0, 10) !== today) (vols[sym] = vols[sym] || []).push(b.v);
-      token = j.next_page_token;
-    } while (token);
-    for (const [sym, v] of Object.entries(vols)) engine.setRef(sym, { avg: v.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, v.length) });
-  }
+  // 3. Average daily volume over the last ~20 sessions (cached for the day)
+  const avgCache = cache.avg || {};
+  const loadAverages = async () => {
+    const need = universe.filter(sym => avgCache[sym] == null);
+    for (const sym of universe) if (avgCache[sym] != null) engine.setRef(sym, { avg: avgCache[sym] });
+    if (!need.length) return;
+    log(`Loading 20 day average volume for ${need.length} stocks...`);
+    const start = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
+    await pmap(chunk(need, 200), 4, async part => {
+      const vols = {};
+      let token = '';
+      do {
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Day&start=${start}&limit=10000&adjustment=split&feed=${feed}${token ? '&page_token=' + token : ''}`);
+        for (const [sym, bars] of Object.entries(j.bars || {})) for (const b of bars) if (b.t.slice(0, 10) !== today) (vols[sym] = vols[sym] || []).push(b.v);
+        token = j.next_page_token;
+      } while (token);
+      for (const [sym, v] of Object.entries(vols)) { const avg = v.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, v.length); avgCache[sym] = avg; engine.setRef(sym, { avg }); }
+    });
+    cache.avg = avgCache; saveCache();
+  };
+  const background = async () => {
+  await loadAverages();
   // 3a. Today's volume, high and low so far for anything moving, from 1 minute bars since 04:00 New York.
   //     Without this, volume (and so rel vol) would only count trades since the app started.
   const sessionStart = (() => {
@@ -82,11 +109,11 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   })();
   const backfilled = new Set();
   async function backfillToday(list) {
-    for (const part of chunk(list, 100)) {
+    await pmap(chunk(list, 100), 4, async part => {
       const agg = {};
       let token = '', pages = 0;
       do {
-        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Min&start=${sessionStart}&limit=10000&feed=${feed}${token ? '&page_token=' + token : ''}`);
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=15Min&start=${sessionStart}&limit=10000&feed=${feed}${token ? '&page_token=' + token : ''}`);
         for (const [sym, bars] of Object.entries(j.bars || {})) {
           const a = agg[sym] || (agg[sym] = { v: 0, h: -Infinity, l: Infinity });
           for (const b of bars) { a.v += b.v; if (b.h > a.h) a.h = b.h; if (b.l < a.l) a.l = b.l; }
@@ -101,7 +128,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
         if (isFinite(a.h)) s.hod = Math.max(s.hod || 0, a.h);
         if (isFinite(a.l)) s.lod = s.lod ? Math.min(s.lod, a.l) : a.l;
       }
-    }
+    });
   }
   const moving = () => universe.filter(sym => { const s = engine.S.get(sym); return s && s.price && s.prev && Math.abs(s.price / s.prev - 1) >= 0.03 && !backfilled.has(sym); });
   try {
@@ -146,6 +173,9 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   connect(`wss://stream.data.alpaca.markets/v1beta1/news`, { news: ['*'] }, msg => {
     if (msg.T === 'n') engine.newsItem(msg.symbols || [], msg.headline, Date.parse(msg.created_at) || Date.now(), msg.source);
   });
+
+  log('All reference data loaded.');
+  };
 
   // 5. Prices
   if (feed === 'sip') {
@@ -198,6 +228,9 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     ws.on('close', () => { if (ctl.stopped) return; const wait = Math.min(30000, 1000 * 2 ** attempt); log(`Stream closed, reconnecting in ${wait / 1000}s`); setTimeout(() => connect(url, subscribe, onMsg, attempt + 1), wait); });
     ws.on('error', e => log('Stream error: ' + e.message));
   }
+
+  // averages, today's volume and news load in the background while prices stream
+  background().catch(e => { if (e.message !== 'stopped') log('Background loading: ' + e.message); });
 
   return { name: feed === 'sip' ? 'Alpaca live' : 'Alpaca free (IEX)', clock: () => Date.now(),
     // 1 minute candles from the last few days, so a chart has history from before the app started

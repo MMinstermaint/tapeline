@@ -67,7 +67,7 @@ async function startFeed() {
     feed = { name: 'Connecting to Alpaca...', clock: () => Date.now(), stop() { ctl.stopped = true; } };
     const ctl = { stopped: false, sockets: [] };
     try {
-      const f = await startAlpaca(engine, { key: settings.alpacaKey, secret: settings.alpacaSecret, feed: settings.alpacaFeed,
+      const f = await startAlpaca(engine, { cacheDir: dataDir, key: settings.alpacaKey, secret: settings.alpacaSecret, feed: settings.alpacaFeed,
         paper: settings.paper, minPrice: settings.minPrice, maxPrice: settings.maxPrice }, log, ctl);
       if (gen !== generation) { f.stop(); return; }
       feed = f;
