@@ -71,6 +71,50 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     } while (token);
     for (const [sym, v] of Object.entries(vols)) engine.setRef(sym, { avg: v.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, v.length) });
   }
+  // 3a. Today's volume, high and low so far for anything moving, from 1 minute bars since 04:00 New York.
+  //     Without this, volume (and so rel vol) would only count trades since the app started.
+  const sessionStart = (() => {
+    for (const off of ['-05:00', '-04:00']) {
+      const d = new Date(`${today}T04:00:00${off}`);
+      if (d.toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour12: false }).startsWith('04:00')) return d.toISOString();
+    }
+    return new Date(Date.now() - 6 * 3600e3).toISOString();
+  })();
+  const backfilled = new Set();
+  async function backfillToday(list) {
+    for (const part of chunk(list, 100)) {
+      const agg = {};
+      let token = '', pages = 0;
+      do {
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Min&start=${sessionStart}&limit=10000&feed=${feed}${token ? '&page_token=' + token : ''}`);
+        for (const [sym, bars] of Object.entries(j.bars || {})) {
+          const a = agg[sym] || (agg[sym] = { v: 0, h: -Infinity, l: Infinity });
+          for (const b of bars) { a.v += b.v; if (b.h > a.h) a.h = b.h; if (b.l < a.l) a.l = b.l; }
+        }
+        token = j.next_page_token;
+      } while (token && ++pages < 20);
+      for (const sym of part) {
+        backfilled.add(sym);
+        const a = agg[sym], s = engine.S.get(sym);
+        if (!a || !s) continue;
+        s.vol = Math.max(s.vol || 0, a.v);
+        if (isFinite(a.h)) s.hod = Math.max(s.hod || 0, a.h);
+        if (isFinite(a.l)) s.lod = s.lod ? Math.min(s.lod, a.l) : a.l;
+      }
+    }
+  }
+  const moving = () => universe.filter(sym => { const s = engine.S.get(sym); return s && s.price && s.prev && Math.abs(s.price / s.prev - 1) >= 0.03 && !backfilled.has(sym); });
+  try {
+    const m = moving();
+    log(`Loading today's volume for ${m.length} moving stocks...`);
+    await backfillToday(m);
+  } catch (e) { if (e.message === 'stopped') throw e; log('Could not load today\'s volume: ' + e.message); }
+  // keep catching up stocks that start moving later
+  const volTimer = setInterval(async () => {
+    if (ctl.stopped) return clearInterval(volTimer);
+    const m = moving().slice(0, 200);
+    if (m.length) { try { await backfillToday(m); } catch {} }
+  }, 60000);
   log('Reference data loaded. Loading the last 24 hours of news...');
 
   // 3b. Recent headlines, so overnight and premarket catalysts show up straight away
