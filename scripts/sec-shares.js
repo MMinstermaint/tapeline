@@ -2,7 +2,10 @@
 // (cover page of its 10-K, 10-Q or 20-F). Run daily by GitHub Actions and published on the
 // "data" branch, because SEC refuses requests from some cloud servers (like the web version's).
 const fs = require('fs');
-const UA = 'Tapeline-Scanner tapeline-scanner@users.noreply.github.com';
+// SEC asks automated tools to give a contact email. It's kept in the repository's private
+// Actions secret SEC_CONTACT, never in this public code.
+if (!process.env.SEC_CONTACT) { console.error('Add the SEC_CONTACT secret (your email) in the repository settings first.'); process.exit(1); }
+const UA = 'Tapeline-Scanner ' + process.env.SEC_CONTACT;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function get(url) {
   for (let i = 0; i < 4; i++) {

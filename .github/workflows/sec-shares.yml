@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/sec-shares.js
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
       - name: Publish to the data branch
         run: |
           mkdir out && mv shares.json out/
