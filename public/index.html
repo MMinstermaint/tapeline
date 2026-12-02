@@ -382,7 +382,8 @@ function onAlert(a){
   a.t=new Date(a.t);a.fresh=true;
   alerts.unshift(a);if(alerts.length>500)alerts.pop();
   const s=bySym[a.sym];
-  if(isMain&&((s&&pass(s))||a.type==='halt'||a.type==='res')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice)showToast(a)}
+  // quiet: raised while Tapeline was still catching up after starting, so it's listed but makes no sound
+  if(isMain&&!a.quiet&&((s&&pass(s))||a.type==='halt'||a.type==='res')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice)showToast(a)}
 }
 /* ---------- alert pop-ups: so a sound always shows which stock it was ---------- */
 const TCOL={hod:'var(--sig)',run:'var(--up)',halt:'var(--down)',res:'var(--ink)'};

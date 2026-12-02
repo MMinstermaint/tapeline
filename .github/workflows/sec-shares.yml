@@ -1,0 +1,32 @@
+name: Daily shares outstanding (SEC)
+
+# Every morning before US premarket, rebuild shares.json from SEC filings and publish it on the
+# "data" branch. Tapeline (PC and web) downloads it for the Float column.
+on:
+  schedule:
+    - cron: '15 7 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/sec-shares.js
+      - name: Publish to the data branch
+        run: |
+          mkdir out && mv shares.json out/
+          cd out
+          git init -q -b data
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add shares.json
+          git commit -q -m "shares outstanding $(date -u +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data

@@ -56,6 +56,8 @@ class Engine extends EventEmitter {
     this.alerts = [];
     this.halts = [];
     this.opts = Object.assign({ hodMinChg: 5, runStep: 5, throttleMs: 30000 }, opts);
+    // while the feed is still catching up on today's highs after a (re)start, alerts are listed but silent
+    this.quietUntil = 0;
   }
 
   // Reference data: prev close, average daily volume, float, plus any day state from a snapshot
@@ -166,6 +168,7 @@ class Engine extends EventEmitter {
     const a = { id: this.now + '-' + s.sym + '-' + type, t: this.now, type, sym: s.sym, price: s.price,
       chg: s.prev ? (s.price / s.prev - 1) * 100 : 0, c5: s.c5, vol: s.vol, rv: this.rvol(s), float: s.float, news: s.news };
     if (extra) Object.assign(a, extra);
+    if (Date.now() < this.quietUntil && type !== 'halt' && type !== 'res') a.quiet = true;
     this.alerts.unshift(a);
     if (this.alerts.length > MAX_ALERTS) this.alerts.pop();
     this.emit('alert', a);

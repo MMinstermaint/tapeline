@@ -76,6 +76,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
       }
     });
   }
+  engine.quietUntil = Date.now() + 3 * 60e3; // no sounds until today's highs are caught up (at most 3 minutes)
   await loadSnapshots(syms);
   // Snapshots are not adjusted for splits. After a reverse split (say 1-for-18) the old close makes the
   // stock look up ~1700%, so for anything with a split-sized move, take the previous close from split-adjusted bars.
@@ -162,6 +163,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     const m = moving();
     log(`Loading today's volume for ${m.length} moving stocks...`);
     await backfillToday(m);
+    engine.quietUntil = Date.now() + 5000;
   } catch (e) { if (e.message === 'stopped') throw e; log('Could not load today\'s volume: ' + e.message); }
   // keep catching up stocks that start moving later
   const volTimer = setInterval(async () => {

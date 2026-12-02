@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 // SEC asks automated tools to say who they are as "Name contact-email"; this is a generic app address, not the user's
+const GH_SHARES = 'https://raw.githubusercontent.com/MMinstermaint/tapeline/data/shares.json';
 const SEC_UA = 'Tapeline-Scanner tapeline-scanner@users.noreply.github.com';
 
 function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => true) {
@@ -55,6 +56,20 @@ function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => 
     const today = new Date().toISOString().slice(0, 10);
     if (secBusy || sec.day === today || Date.now() < secFailUntil) return;
     secBusy = true;
+    // 1. the daily file Tapeline's GitHub builds from SEC filings (works from any server)
+    try {
+      const r = await fetch(GH_SHARES, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error('GitHub ' + r.status);
+      const j = await r.json();
+      const shares = {};
+      for (const [t, [v, end]] of Object.entries(j.shares || {})) shares[t] = { v, end };
+      if (Object.keys(shares).length < 1000) throw new Error('file too small');
+      sec = { day: today, shares, cik: sec.cik || {} };
+      saveSec(); secMsg = ''; secBusy = false;
+      log(`Shares outstanding (SEC filings, ${j.date}) loaded for ${Object.keys(shares).length} tickers.`);
+      return;
+    } catch (e) { log('Daily shares file unavailable (' + e.message + '), asking SEC directly.'); }
+    // 2. straight from SEC (some cloud servers get refused)
     try {
       const tick = await secGet('https://www.sec.gov/files/company_tickers.json');
       const cikOf = {}, symsOf = {};
@@ -84,7 +99,7 @@ function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => 
       secMsg = '';
       log(`Shares outstanding loaded from SEC filings for ${Object.keys(shares).length} tickers.`);
     } catch (e) {
-      secMsg = `SEC filings unavailable (${e.message}).`;
+      secMsg = `Share counts unavailable right now (${e.message}), will retry.`;
       log('Could not load shares outstanding from SEC: ' + e.message);
       secFailUntil = Date.now() + 30 * 60e3;
     } finally { secBusy = false; }
