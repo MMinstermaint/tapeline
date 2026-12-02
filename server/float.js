@@ -8,7 +8,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const SEC_UA = 'Tapeline/1.5 personal stock scanner (github.com/MMinstermaint/tapeline)';
+// SEC asks automated tools to say who they are as "Name contact-email"; this is a generic app address, not the user's
+const SEC_UA = 'Tapeline-Scanner tapeline-scanner@users.noreply.github.com';
 
 function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => true) {
   const file = path.join(dataDir, 'floats.json');

@@ -1003,7 +1003,7 @@ $('setBtn').onclick=async()=>{
     $('sSecret').value='';$('sSecret').placeholder=st.hasAlpaca?'Saved. Leave blank to keep':'';
     $('sFmp').value='';$('sFmp').placeholder=st.hasFmp?'Saved. Leave blank to keep':'';
     $('sPaper').checked=st.paper;$('sMin').value=st.minPrice;$('sMax').value=st.maxPrice;$('sRun').value=st.runStep||5;
-    $('sStatus').textContent=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'&&st.floatStatus?' · Float: '+st.floatStatus:'');
+    $('sStatus').innerText=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'?'\nFloat: '+(st.floatStatus||'starting...'):'');
   }catch(e){$('sErr').textContent='Could not reach the Tapeline app. Is its window still open?'}
   $('sVer').textContent=appVersion?'You have Tapeline v'+appVersion+'.':'';
   syncKeyBox();$('setDlg').showModal();
