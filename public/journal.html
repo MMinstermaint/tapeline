@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23ff7a2f%22/%3E%3Cpath d=%22M8 9h16M8 16h16M8 23h10%22 stroke=%22white%22 stroke-width=%223%22 stroke-linecap=%22round%22/%3E%3C/svg%3E">
+<title>Tapeline Journal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Tapeline Journal: the scanner's sibling. Same graphite ground, paper ink, tape green and red,
+   one signal orange. A ledger you read after the bell: calm, dense, every figure in mono. */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3f0,#121416);
+--panel:light-dark(#ffffff,#1a1d20);
+--panel2:light-dark(#ecebe7,#202428);
+--line:light-dark(#d9d7d1,#2c3136);
+--ink:light-dark(#15171a,#e9e7e2);
+--mute:light-dark(#5f646b,#9aa0a6);
+--up:light-dark(#0f8a4a,#35c47a);
+--down:light-dark(#c4252c,#ef5b61);
+--sig:light-dark(#d8560f,#ff7a2f);
+--sel:light-dark(#e6efff,#22303f);
+--blue:light-dark(#2f6fd6,#5b9bff)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Schibsted Grotesk",system-ui,sans-serif}
+.num,td.n,th.n{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+td.n,th.n{text-align:right}
+.wrap{max-width:1280px;margin:0 auto;padding-inline:16px}
+header{border-bottom:1px solid var(--line);background:var(--panel)}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding-block:10px}
+h1{margin:0;font-size:21px;letter-spacing:-.02em;font-weight:700;white-space:nowrap}
+h1 b{color:var(--sig)}
+nav{display:flex;gap:2px;flex-wrap:wrap}
+nav a{color:var(--mute);text-decoration:none;padding:6px 11px;border-radius:6px;font-weight:500}
+nav a:hover{color:var(--ink)}
+nav a[aria-current=page]{color:var(--ink);background:var(--panel2)}
+.grow{flex:1}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;min-height:34px}
+button:hover{border-color:var(--mute)}
+button.primary{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:700}
+button.primary:hover{filter:brightness(1.08)}
+button.danger{color:var(--down)}
+button:disabled{opacity:.5;cursor:default}
+select,input[type=text],input[type=date],input[type=search],textarea{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;min-height:34px}
+textarea{width:100%;min-height:120px;resize:vertical;line-height:1.5}
+.muted{color:var(--mute)}
+.badge{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--panel2);color:var(--mute);white-space:nowrap}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-block:12px}
+.filters label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:2px}
+main{padding-block:4px 48px}
+h2{font-size:18px;margin:18px 0 10px;letter-spacing:-.01em}
+h3{font-size:14px;margin:0 0 8px;color:var(--mute);font-weight:500}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tile .k{font-size:12px;color:var(--mute)}
+.tile .v{font:600 22px/1.2 "JetBrains Mono",monospace;margin-top:4px;font-variant-numeric:tabular-nums}
+.tile .s{font-size:12px;color:var(--mute);margin-top:2px}
+.tile.hero{grid-column:span 2}
+.tile.hero .v{font-size:32px}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.grid2{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-top:12px}
+@media (max-width:860px){.grid2{grid-template-columns:1fr}.tile.hero{grid-column:span 1}}
+.chartBox{position:relative;height:240px}
+.chartBox svg{display:block;width:100%;height:100%}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--mute);font-weight:500;position:sticky;top:0;background:var(--panel)}
+th.sort{cursor:pointer;user-select:none}
+th.sort:hover{color:var(--ink)}
+tbody tr:last-child td{border-bottom:0}
+tr.click{cursor:pointer}
+tr.click:hover td{background:var(--sel)}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--panel2);margin:1px 3px 1px 0}
+.tag button{border:0;background:none;padding:0 0 0 2px;min-height:0;color:var(--mute);line-height:1}
+.side{font-weight:700;font-size:12px}
+.side.long{color:var(--up)}.side.short{color:var(--down)}
+.tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;padding:6px 9px;border-radius:6px;z-index:50;white-space:nowrap;display:none}
+.tip .num{font-weight:600}
+/* calendar */
+.calHead{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
+.cal{display:grid;grid-template-columns:repeat(5,1fr) 110px;gap:6px}
+.cal .dow{font-size:12px;color:var(--mute);padding:0 4px}
+.day{min-height:84px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--panel);display:flex;flex-direction:column;gap:2px;font-size:12px}
+.day.out{opacity:.35}
+.day.has{cursor:pointer}
+.day.has:hover{border-color:var(--mute)}
+.day.win{background:color-mix(in srgb,var(--up) 14%,var(--panel));border-color:color-mix(in srgb,var(--up) 45%,var(--line))}
+.day.loss{background:color-mix(in srgb,var(--down) 13%,var(--panel));border-color:color-mix(in srgb,var(--down) 45%,var(--line))}
+.day .d{color:var(--mute)}
+.day .p{font:600 14px "JetBrains Mono",monospace;margin-top:auto}
+.day.wk{background:var(--panel2)}
+@media (max-width:700px){.cal{grid-template-columns:repeat(5,1fr)}.cal .wkc{display:none}.day{min-height:62px;padding:4px}.day .p{font-size:11px}}
+/* trade view */
+.tvHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:14px 0 10px}
+.tvHead .sym{font-size:28px;font-weight:700;letter-spacing:-.02em}
+.tvHead .pnl{font:600 26px "JetBrains Mono",monospace}
+#tchart{height:420px;border:1px solid var(--line);border-radius:10px;background:var(--panel);position:relative;overflow:hidden}
+#tchart .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute);padding:20px;text-align:center}
+.tvGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+@media (max-width:860px){.tvGrid{grid-template-columns:1fr}}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:13.5px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;font-family:"JetBrains Mono",monospace;text-align:right}
+.tagEdit{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.tagEdit input{width:180px}
+.saved{font-size:12px;color:var(--mute);margin-left:8px}
+.empty{padding:40px 20px;text-align:center;color:var(--mute)}
+.empty h2{color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stack{display:grid;gap:12px}
+.note{font-size:13px;color:var(--mute)}
+.err{color:var(--down)}
+.bars .bar{display:grid;grid-template-columns:150px 1fr 90px;gap:10px;align-items:center;font-size:13px;padding:3px 0}
+.bars .track{position:relative;height:18px}
+.bars .track i{position:absolute;top:2px;bottom:2px;border-radius:3px}
+.bars .track .zero{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+@media (max-width:600px){.bars .bar{grid-template-columns:90px 1fr 74px}}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:13.5px;display:none;z-index:60;max-width:calc(100vw - 32px)}
+</style>
+<body>
+<header><div class="wrap">
+  <h1>Tape<b>line</b> Journal</h1>
+  <nav id="nav">
+    <a href="#dash">Dashboard</a><a href="#trades">Trades</a><a href="#cal">Calendar</a><a href="#reports">Reports</a><a href="#import">Import</a>
+  </nav>
+  <span class="grow"></span>
+  <span id="modeBadge" class="badge"></span>
+  <button id="syncBtn" hidden>Sync Alpaca</button>
+</div></header>
+<div class="wrap">
+  <div class="filters" id="filters">
+    <label>Dates<select id="fRange">
+      <option value="all">All time</option><option value="today">Today</option><option value="week">This week</option>
+      <option value="month">This month</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+      <option value="ytd">This year</option><option value="custom">Custom…</option></select></label>
+    <label id="fFromL" hidden>From<input type="date" id="fFrom"></label>
+    <label id="fToL" hidden>To<input type="date" id="fTo"></label>
+    <label>Symbol<input type="search" id="fSym" placeholder="Any" size="7" autocomplete="off"></label>
+    <label>Tag<select id="fTag"><option value="">Any</option></select></label>
+    <label>Side<select id="fSide"><option value="">Both</option><option value="long">Long</option><option value="short">Short</option></select></label>
+    <label>Result<select id="fRes"><option value="">All</option><option value="win">Winners</option><option value="loss">Losers</option></select></label>
+    <span class="grow"></span>
+    <label>Times in<select id="fTz"><option value="Europe/London">UK time</option><option value="America/New_York">New York time</option></select></label>
+  </div>
+  <main id="main"></main>
+</div>
+<div class="tip" id="tip"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
+function toast(m,ms=3500){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',ms)}
+
+/* ---------- formatting & time ---------- */
+const money=(v,sign=true)=>{if(v==null||!isFinite(v))return '–';const s=Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return (v<0?'-':sign&&v>0?'+':'')+'$'+s};
+const cls=v=>v>0?'pos':v<0?'neg':'';
+const px=v=>v==null?'–':v<1?v.toFixed(4):v.toFixed(2);
+const pct=v=>isFinite(v)?(v*100).toFixed(1)+'%':'–';
+const shares=v=>Math.round(v).toLocaleString('en-US');
+function dur(ms){const s=Math.round(ms/1000);if(s<60)return s+'s';const m=Math.floor(s/60);if(m<60)return m+'m '+(s%60)+'s';const h=Math.floor(m/60);if(h<24)return h+'h '+(m%60)+'m';return Math.floor(h/24)+'d '+(h%24)+'h'}
+function tzOff(ms,tz){const d=new Date(ms);return new Date(d.toLocaleString('en-US',{timeZone:tz}))-new Date(d.toLocaleString('en-US',{timeZone:'UTC'}))}
+// a wall-clock time in a zone (e.g. New York) to a real moment
+function zoned(y,mo,d,h,mi,s,tz){const g=Date.UTC(y,mo-1,d,h,mi,s);let t=g-tzOff(g,tz);return g-tzOff(t,tz)}
+const parts=(ms,tz)=>{const o={};for(const p of new Intl.DateTimeFormat('en-GB',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',weekday:'short',hourCycle:'h23'}).formatToParts(new Date(ms)))o[p.type]=p.value;return o};
+const etDate=ms=>{const p=parts(ms,'America/New_York');return `${p.year}-${p.month}-${p.day}`};
+const tm=ms=>{const p=parts(ms,S.tz);return `${p.hour}:${p.minute}:${p.second}`};
+const dayLabel=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const shortDay=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+const todayET=()=>etDate(Date.now());
+const addDays=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+
+/* ---------- storage: inside Tapeline the journal lives in your Tapeline folder; elsewhere in this browser ---------- */
+const S={mode:'local',fills:[],meta:{},days:{},lastSync:'',hasAlpaca:false,paper:false,tz:LS.get('tlj-tz','Europe/London')};
+const hdr={'X-Tapeline':'1','Content-Type':'application/json'};
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:hdr});const j=await r.json().catch(()=>({}));
+  // web version: the login has expired, so go to the login page (it brings you back to the scanner)
+  if(r.status===401&&S.mode==='app'){toast('Your login has expired. Taking you to the login page…',4000);setTimeout(()=>location.href='/login',1500)}
+  if(!r.ok){const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}return j}
+async function load(){
+  try{
+    const j=await api('/api/journal');
+    Object.assign(S,{mode:'app',fills:j.fills||[],meta:j.trades||{},days:j.days||{},lastSync:j.lastSync||'',hasAlpaca:j.hasAlpaca,paper:j.paper});
+  }catch(e){
+    if(e.status===401){location.href='/login';await new Promise(()=>{})}
+    const d=LS.get('tlj-data',{});S.mode='local';S.fills=d.fills||[];S.meta=d.trades||{};S.days=d.days||{};
+  }
+}
+let saveT=0,saveParts={};
+function persist(what){ // what: 'fills' | 'meta'
+  saveParts[what]=true;clearTimeout(saveT);
+  saveT=setTimeout(async()=>{
+    const p=saveParts;saveParts={};
+    if(S.mode==='app'){
+      const body={};if(p.fills)body.fills=S.fills;if(p.meta){body.trades=S.meta;body.days=S.days}
+      try{await api('/api/journal',{method:'POST',body:JSON.stringify(body)});flashSaved()}catch(e){toast('Could not save: '+e.message+'. Is Tapeline still running?',6000)}
+    }else{
+      if(LS.set('tlj-data',{fills:S.fills,trades:S.meta,days:S.days}))flashSaved();else toast('This browser would not save the journal. Export a backup from Import.',6000);
+    }
+  },400);
+}
+function flashSaved(){document.querySelectorAll('.saved').forEach(e=>{e.textContent='Saved';clearTimeout(e._t);e._t=setTimeout(()=>e.textContent='',1500)})}
+
+/* ---------- fills into trades: a trade runs from flat to flat; a flip closes one trade and opens the next ---------- */
+let TRADES=[],BYID=new Map();
+function build(){
+  const fills=S.fills.slice().sort((a,b)=>a.t-b.t||(a.id<b.id?-1:1));
+  const pos=new Map(),cur=new Map(),out=[];
+  const open=(f,dir)=>({id:'',sym:f.sym,dir,ex:[],src:f.src||''});
+  for(const f of fills){
+    let q=f.side==='B'?f.qty:-f.qty,p=pos.get(f.sym)||0;
+    while(q!==0){
+      let t=cur.get(f.sym);
+      if(!t||p===0){t=open(f,q>0?1:-1);t.id=f.sym+'-'+f.t+'-'+String(f.id).replace(/[^\w:.-]/g,'').slice(-24);cur.set(f.sym,t)}
+      // part of this fill that belongs to the current trade (the rest flips into a new one)
+      let take=q;
+      if(p!==0&&Math.sign(q)!==Math.sign(p)&&Math.abs(q)>Math.abs(p))take=-p;
+      const frac=Math.abs(take)/f.qty;
+      t.ex.push({id:f.id,t:f.t,side:f.side,qty:Math.abs(take),price:f.price,fee:(f.fee||0)*frac});
+      p=+(p+take).toFixed(6);q=+(q-take).toFixed(6);
+      if(p===0){out.push(finish(t,true));cur.delete(f.sym)}
+    }
+    pos.set(f.sym,p);
+  }
+  for(const t of cur.values())out.push(finish(t,false));
+  out.sort((a,b)=>b.open-a.open);
+  TRADES=out;BYID=new Map(out.map(t=>[t.id,t]));
+  refreshTags();
+}
+function finish(t,closed){
+  let inQ=0,inV=0,outQ=0,outV=0,fees=0,p=0,max=0;
+  for(const e of t.ex){
+    const opening=(e.side==='B')===(t.dir>0);
+    if(opening){inQ+=e.qty;inV+=e.qty*e.price}else{outQ+=e.qty;outV+=e.qty*e.price}
+    fees+=e.fee;p+=e.side==='B'?e.qty:-e.qty;max=Math.max(max,Math.abs(p));
+  }
+  t.closed=closed;t.open=t.ex[0].t;t.close=t.ex[t.ex.length-1].t;t.hold=t.close-t.open;
+  t.qty=max;t.entry=inQ?inV/inQ:null;t.exit=outQ?outV/outQ:null;t.fees=fees;
+  t.gross=outQ&&inQ?(t.exit-t.entry)*outQ*t.dir:0;t.pnl=t.gross-fees;
+  t.date=etDate(t.open);t.side=t.dir>0?'long':'short';
+  return t;
+}
+const meta=id=>S.meta[id]||(S.meta[id]={tags:[],note:''});
+const tagsOf=t=>(S.meta[t.id]&&S.meta[t.id].tags)||[];
+
+/* ---------- filters ---------- */
+const F=LS.get('tlj-filters',{range:'all',from:'',to:'',sym:'',tag:'',side:'',res:''});
+function rangeDates(){
+  const t=todayET(),wd=new Date(t+'T12:00:00Z').getUTCDay();
+  switch(F.range){
+    case 'today':return [t,t];
+    case 'week':return [addDays(t,-((wd+6)%7)),t];
+    case 'month':return [t.slice(0,8)+'01',t];
+    case '30':return [addDays(t,-29),t];
+    case '90':return [addDays(t,-89),t];
+    case 'ytd':return [t.slice(0,5)+'01-01',t];
+    case 'custom':return [F.from||'0000',F.to||'9999'];
+    default:return ['0000','9999'];
+  }
+}
+function filtered(){
+  const [a,b]=rangeDates(),sym=F.sym.trim().toUpperCase();
+  return TRADES.filter(t=>t.date>=a&&t.date<=b&&(!sym||t.sym===sym)&&(!F.tag||tagsOf(t).includes(F.tag))&&(!F.side||t.side===F.side)
+    &&(!F.res||(F.res==='win'?t.closed&&t.pnl>0:t.closed&&t.pnl<0)));
+}
+function refreshTags(){
+  const all=new Set();for(const m of Object.values(S.meta))for(const g of m.tags||[])all.add(g);
+  const sel=$('fTag'),v=F.tag;sel.innerHTML='<option value="">Any</option>'+[...all].sort().map(g=>`<option>${esc(g)}</option>`).join('');
+  if(v&&!all.has(v))sel.insertAdjacentHTML('beforeend',`<option>${esc(v)}</option>`);sel.value=v;
+}
+function bindFilters(){
+  const ids={fRange:'range',fFrom:'from',fTo:'to',fSym:'sym',fTag:'tag',fSide:'side',fRes:'res'};
+  for(const [id,k] of Object.entries(ids)){const el=$(id);el.value=F[k];el.addEventListener(el.type==='search'?'input':'change',()=>{F[k]=el.value;LS.set('tlj-filters',F);syncRange();render()})}
+  $('fTz').value=S.tz;$('fTz').onchange=()=>{S.tz=$('fTz').value;LS.set('tlj-tz',S.tz);render()};
+  syncRange();
+}
+function syncRange(){$('fFromL').hidden=$('fToL').hidden=F.range!=='custom'}
+
+/* ---------- stats ---------- */
+function stats(ts){
+  const c=ts.filter(t=>t.closed),w=c.filter(t=>t.pnl>0),l=c.filter(t=>t.pnl<0);
+  const sum=a=>a.reduce((s,t)=>s+t.pnl,0),gw=sum(w),gl=-sum(l),net=sum(c);
+  const byClose=c.slice().sort((a,b)=>a.close-b.close);let cum=0,peak=0,dd=0;
+  for(const t of byClose){cum+=t.pnl;peak=Math.max(peak,cum);dd=Math.min(dd,cum-peak)}
+  const days=new Map();for(const t of c)days.set(t.date,(days.get(t.date)||0)+t.pnl);
+  const dv=[...days.values()];
+  const avgHold=a=>a.length?a.reduce((s,t)=>s+t.hold,0)/a.length:0;
+  return {n:c.length,open:ts.length-c.length,wins:w.length,losses:l.length,net,gross:c.reduce((s,t)=>s+t.gross,0),fees:c.reduce((s,t)=>s+t.fees,0),
+    winRate:c.length?w.length/c.length:NaN,avgW:w.length?gw/w.length:0,avgL:l.length?-gl/l.length:0,pf:gl?gw/gl:(gw?Infinity:NaN),
+    exp:c.length?net/c.length:0,best:c.length?Math.max(...c.map(t=>t.pnl)):0,worst:c.length?Math.min(...c.map(t=>t.pnl)):0,dd,
+    shares:c.reduce((s,t)=>s+t.ex.reduce((a,e)=>a+e.qty,0),0),days:days.size,green:dv.filter(v=>v>0).length,red:dv.filter(v=>v<0).length,
+    bestDay:dv.length?Math.max(...dv):0,worstDay:dv.length?Math.min(...dv):0,holdW:avgHold(w),holdL:avgHold(l),byClose,daysMap:days};
+}
+
+/* ---------- tooltip ---------- */
+const tip=$('tip');
+function showTip(html,x,y){tip.innerHTML=html;tip.style.display='block';const r=tip.getBoundingClientRect();let L=x+14,T=y-r.height-10;if(L+r.width>innerWidth-8)L=x-r.width-14;if(T<8)T=y+16;tip.style.left=L+'px';tip.style.top=T+'px'}
+const hideTip=()=>tip.style.display='none';
+
+/* ---------- small SVG charts ---------- */
+// resolve a colour token to rgb() (canvas charts can't read light-dark())
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+const css=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color};
+const alpha=(c,a)=>c.replace(/^rgb\((.*)\)$/,`rgba($1,${a})`);
+function niceTicks(lo,hi,n=4){const span=hi-lo||1,step0=span/n,mag=10**Math.floor(Math.log10(step0)),step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=step0);const out=[];for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step)out.push(+v.toFixed(10));return out}
+const kfmt=v=>{const a=Math.abs(v);return (v<0?'-':'')+'$'+(a>=1e4?(a/1e3).toFixed(0)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':a.toFixed(0))};
+function equityChart(box,trades){
+  const W=box.clientWidth||600,H=box.clientHeight||240,m={l:52,r:12,t:12,b:24};
+  if(!trades.length){box.innerHTML='<div class="empty">No closed trades in this range.</div>';return}
+  let cum=0;const pts=[{x:0,v:0,t:null}].concat(trades.map((t,i)=>({x:i+1,v:cum+=t.pnl,t})));
+  const vs=pts.map(p=>p.v),lo=Math.min(0,...vs),hi=Math.max(0,...vs),pad=(hi-lo)*.08||10;
+  const ticks=niceTicks(lo-pad,hi+pad),y0=Math.min(lo-pad,ticks[0]),y1=Math.max(hi+pad,ticks[ticks.length-1]);
+  const X=x=>m.l+(W-m.l-m.r)*x/(pts.length-1||1),Y=v=>m.t+(H-m.t-m.b)*(1-(v-y0)/(y1-y0));
+  const line=pts.map((p,i)=>(i?'L':'M')+X(p.x).toFixed(1)+' '+Y(p.v).toFixed(1)).join('');
+  const area=line+`L${X(pts.length-1)} ${Y(0)}L${X(0)} ${Y(0)}Z`;
+  const col=css('--blue');
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Running total of profit and loss">
+    ${ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="2 4"'}/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)" font-family="JetBrains Mono">${kfmt(v)}</text>`).join('')}
+    <path d="${area}" fill="${col}" opacity=".12"/>
+    <path d="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>
+    <text x="${m.l}" y="${H-6}" font-size="11" fill="var(--mute)">${shortDay(trades[0].date)}</text>
+    <text x="${W-m.r}" y="${H-6}" font-size="11" fill="var(--mute)" text-anchor="end">${shortDay(trades[trades.length-1].date)}</text>
+    <line class="cx" y1="${m.t}" y2="${H-m.b}" stroke="var(--mute)" stroke-dasharray="3 3" visibility="hidden"/>
+    <circle class="cd" r="4.5" fill="${col}" stroke="var(--panel)" stroke-width="2" visibility="hidden"/>
+    <rect x="${m.l}" y="0" width="${W-m.l-m.r}" height="${H}" fill="transparent"/></svg>`;
+  const svg=box.firstChild,cx=svg.querySelector('.cx'),cd=svg.querySelector('.cd');
+  svg.onmousemove=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width;const i=Math.max(1,Math.min(pts.length-1,Math.round((x-m.l)/(W-m.l-m.r)*(pts.length-1))));const p=pts[i];
+    cx.setAttribute('x1',X(p.x));cx.setAttribute('x2',X(p.x));cx.setAttribute('visibility','visible');cd.setAttribute('cx',X(p.x));cd.setAttribute('cy',Y(p.v));cd.setAttribute('visibility','visible');
+    showTip(`${shortDay(p.t.date)} · ${esc(p.t.sym)} <span class="num">${money(p.t.pnl)}</span><br>Running total <span class="num">${money(p.v)}</span>`,e.clientX,e.clientY)};
+  svg.onmouseleave=()=>{hideTip();cx.setAttribute('visibility','hidden');cd.setAttribute('visibility','hidden')};
+  svg.onclick=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width;const i=Math.max(1,Math.min(pts.length-1,Math.round((x-m.l)/(W-m.l-m.r)*(pts.length-1))));location.hash='#trade/'+encodeURIComponent(pts[i].t.id)};
+  svg.style.cursor='pointer';
+}
+function dailyChart(box,daysMap){
+  const W=box.clientWidth||600,H=box.clientHeight||240,m={l:52,r:12,t:12,b:24};
+  const d=[...daysMap.entries()].sort((a,b)=>a[0]<b[0]?-1:1).slice(-60);
+  if(!d.length){box.innerHTML='<div class="empty">No trading days in this range.</div>';return}
+  const vs=d.map(x=>x[1]),lo=Math.min(0,...vs),hi=Math.max(0,...vs),ticks=niceTicks(lo,hi),y0=Math.min(lo,ticks[0]),y1=Math.max(hi,ticks[ticks.length-1]);
+  const Y=v=>m.t+(H-m.t-m.b)*(1-(v-y0)/(y1-y0||1)),slot=(W-m.l-m.r)/d.length,bw=Math.max(2,Math.min(26,slot-2));
+  const bars=d.map(([day,v],i)=>{const x=m.l+i*slot+(slot-bw)/2,y=Math.min(Y(v),Y(0)),h=Math.max(1,Math.abs(Y(v)-Y(0)));return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="var(${v>=0?'--up':'--down'})" data-i="${i}"/>`}).join('');
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Profit and loss per day">
+    ${ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="2 4"'}/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)" font-family="JetBrains Mono">${kfmt(v)}</text>`).join('')}
+    ${bars}
+    <text x="${m.l}" y="${H-6}" font-size="11" fill="var(--mute)">${shortDay(d[0][0])}</text>
+    <text x="${W-m.r}" y="${H-6}" font-size="11" fill="var(--mute)" text-anchor="end">${shortDay(d[d.length-1][0])}</text></svg>`;
+  const svg=box.firstChild;
+  const at=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width;return d[Math.floor((x-m.l)/slot)]};
+  svg.onmousemove=e=>{const p=at(e);if(!p)return hideTip();showTip(`${dayLabel(p[0])}<br><span class="num">${money(p[1])}</span>`,e.clientX,e.clientY)};
+  svg.onmouseleave=hideTip;svg.onclick=e=>{const p=at(e);if(p)location.hash='#day/'+p[0]};svg.style.cursor='pointer';
+}
+
+/* ---------- views ---------- */
+const main=$('main');
+function emptyState(){
+  return `<div class="card empty"><h2>No trades yet</h2>
+  <p>${S.mode==='app'?(S.hasAlpaca?'Press <b>Sync Alpaca</b> to bring in your filled orders, or':'Add your Alpaca keys in Tapeline Settings to sync your trades automatically, or'):'Bring in your trades from a CSV file your broker exports, or'} try it with example trades first.</p>
+  <div class="row" style="justify-content:center">${S.mode==='app'&&S.hasAlpaca?'<button class="primary" onclick="doSync()">Sync Alpaca</button>':''}<a href="#import"><button>Import a CSV</button></a><button onclick="loadSample()">Load example trades</button></div></div>`;
+}
+function vDash(){
+  if(!S.fills.length){main.innerHTML=emptyState();return}
+  const ts=filtered(),s=stats(ts);
+  const tile=(k,v,sub,c='',hero='')=>`<div class="tile ${hero}"><div class="k">${k}</div><div class="v ${c}">${v}</div>${sub?`<div class="s">${sub}</div>`:''}</div>`;
+  main.innerHTML=`<div class="tiles">
+    ${tile('Net P&amp;L',money(s.net),`${s.n} closed trades${s.open?` · ${s.open} still open`:''}${s.fees?` · fees ${money(-s.fees,false)}`:''}`,cls(s.net),'hero')}
+    ${tile('Win rate',pct(s.winRate),`${s.wins} won · ${s.losses} lost`)}
+    ${tile('Profit factor',isFinite(s.pf)?s.pf.toFixed(2):s.pf===Infinity?'∞':'–','won ÷ lost')}
+    ${tile('Average win',s.wins?money(s.avgW):'–',s.wins?`held ${dur(s.holdW)}`:'',s.wins?'pos':'')}
+    ${tile('Average loss',s.losses?money(s.avgL):'–',s.losses?`held ${dur(s.holdL)}`:'',s.losses?'neg':'')}
+    ${tile('Per trade',money(s.exp),'average result',cls(s.exp))}
+    ${tile('Biggest win',s.wins?money(s.best):'–','',s.wins?'pos':'')}
+    ${tile('Biggest loss',s.losses?money(s.worst):'–','',s.losses?'neg':'')}
+    ${tile('Worst drawdown',money(s.dd),'from a high point',cls(s.dd))}
+    ${tile('Days traded',s.days,`${s.green} green · ${s.red} red`)}
+    ${tile('Shares traded',shares(s.shares),'')}
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Running total</h3><div class="chartBox" id="eq"></div></div>
+    <div class="card"><h3>By setup tag</h3><div id="topTags"></div></div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>Each day</h3><div class="chartBox" id="daily" style="height:200px"></div></div>`;
+  equityChart($('eq'),s.byClose);dailyChart($('daily'),s.daysMap);
+  const g=group(ts,'tag').slice(0,8);
+  $('topTags').innerHTML=g.length?barList(g):'<p class="note">Tag your trades (open a trade and add a tag like “Bull flag”) to see which setups make you money.</p>';
+}
+function tradeRows(ts,sortable=true){
+  const so=LS.get('tlj-sort',{k:'open',d:-1});
+  const key={open:t=>t.open,sym:t=>t.sym,side:t=>t.side,qty:t=>t.qty,entry:t=>t.entry||0,exit:t=>t.exit||0,pnl:t=>t.pnl,hold:t=>t.hold}[so.k]||(t=>t.open);
+  if(sortable)ts=ts.slice().sort((a,b)=>{const x=key(a),y=key(b);return (x<y?-1:x>y?1:0)*so.d});
+  const th=(k,l,n)=>`<th class="sort${n?' n':''}" data-k="${k}">${l}${so.k===k?(so.d>0?' ▲':' ▼'):''}</th>`;
+  return `<div class="tbl"><table><thead><tr>${th('open','Date')}<th>Time</th>${th('sym','Symbol')}${th('side','Side')}${th('qty','Shares',1)}${th('entry','Entry',1)}${th('exit','Exit',1)}${th('pnl','P&amp;L',1)}${th('hold','Held',1)}<th>Tags</th></tr></thead><tbody>
+  ${ts.map(t=>`<tr class="click" data-id="${esc(t.id)}"><td>${shortDay(t.date)}</td><td class="num">${tm(t.open)}</td><td><b>${esc(t.sym)}</b></td><td><span class="side ${t.side}">${t.side.toUpperCase()}</span></td>
+    <td class="n">${shares(t.qty)}</td><td class="n">${px(t.entry)}</td><td class="n">${t.closed?px(t.exit):'open'}</td><td class="n ${cls(t.pnl)}">${t.closed?money(t.pnl):'–'}</td><td class="n">${t.closed?dur(t.hold):'–'}</td>
+    <td>${tagsOf(t).map(g=>`<span class="tag">${esc(g)}</span>`).join('')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function wireRows(root){
+  root.querySelectorAll('tr.click').forEach(r=>r.onclick=()=>location.hash='#trade/'+encodeURIComponent(r.dataset.id));
+  root.querySelectorAll('th.sort').forEach(h=>h.onclick=()=>{const so=LS.get('tlj-sort',{k:'open',d:-1});LS.set('tlj-sort',{k:h.dataset.k,d:so.k===h.dataset.k?-so.d:-1});render()});
+}
+function vTrades(){
+  if(!S.fills.length){main.innerHTML=emptyState();return}
+  const ts=filtered(),s=stats(ts);
+  main.innerHTML=`<div class="row" style="margin:6px 0 10px"><b>${ts.length} trades</b><span class="muted">· net <span class="num ${cls(s.net)}">${money(s.net)}</span> · win rate ${pct(s.winRate)}</span></div>${ts.length?tradeRows(ts):'<div class="card empty">No trades match these filters.</div>'}`;
+  wireRows(main);
+}
+let calMonth=null;
+function vCal(){
+  if(!S.fills.length){main.innerHTML=emptyState();return}
+  const ts=filtered(),days=new Map();
+  for(const t of ts){if(!t.closed)continue;const d=days.get(t.date)||{p:0,n:0};d.p+=t.pnl;d.n++;days.set(t.date,d)}
+  if(!calMonth)calMonth=(ts[0]?ts[0].date:todayET()).slice(0,7);
+  const [y,mo]=calMonth.split('-').map(Number),first=new Date(Date.UTC(y,mo-1,1)),start=addDays(first.toISOString().slice(0,10),-((first.getUTCDay()+6)%7));
+  let cells='',mp=0,mn=0;
+  for(let w=0;w<6;w++){
+    let wp=0,wn=0;
+    for(let i=0;i<7;i++){
+      const d=addDays(start,w*7+i);if(i>=5)continue;
+      const inM=d.slice(0,7)===calMonth,x=days.get(d);
+      if(x&&inM){wp+=x.p;wn+=x.n;mp+=x.p;mn+=x.n}
+      cells+=`<div class="day${inM?'':' out'}${x?' has '+(x.p>0?'win':x.p<0?'loss':''):''}" ${x?`data-d="${d}"`:''}><span class="d">${+d.slice(8)}</span>${x?`<span class="muted">${x.n} trade${x.n>1?'s':''}</span><span class="p ${cls(x.p)}">${money(x.p)}</span>`:''}</div>`;
+    }
+    cells+=`<div class="day wk wkc"><span class="d">Week</span>${wn?`<span class="muted">${wn} trade${wn===1?'':'s'}</span><span class="p ${cls(wp)}">${money(wp)}</span>`:''}</div>`;
+    if(addDays(start,w*7+7).slice(0,7)>calMonth)break;
+  }
+  const label=first.toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'});
+  main.innerHTML=`<div class="calHead"><button id="cPrev" aria-label="Previous month">‹</button><h2 style="margin:0;min-width:160px;text-align:center">${label}</h2><button id="cNext" aria-label="Next month">›</button>
+    <span class="grow"></span><span class="muted">Month: <span class="num ${cls(mp)}">${money(mp)}</span> · ${mn} trade${mn===1?'':'s'}</span></div>
+    <div class="cal">${['Mon','Tue','Wed','Thu','Fri'].map(d=>`<div class="dow">${d}</div>`).join('')}<div class="dow wkc">Week</div>${cells}</div>`;
+  const shift=n=>{const d=new Date(Date.UTC(y,mo-1+n,1));calMonth=d.toISOString().slice(0,7);render()};
+  $('cPrev').onclick=()=>shift(-1);$('cNext').onclick=()=>shift(1);
+  main.querySelectorAll('.day.has').forEach(c=>c.onclick=()=>location.hash='#day/'+c.dataset.d);
+}
+const GROUPS={
+  tag:{l:'Setup tag',f:t=>tagsOf(t).length?tagsOf(t):['(no tag)']},
+  sym:{l:'Symbol',f:t=>[t.sym]},
+  hour:{l:'Time of day',f:t=>{const p=parts(t.open,S.tz),m=+p.minute<30?'00':'30';return [`${p.hour}:${m}`]},sort:'key'},
+  wd:{l:'Weekday',f:t=>[new Date(t.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'long',timeZone:'UTC'})],order:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']},
+  price:{l:'Entry price',f:t=>[t.entry<2?'Under $2':t.entry<5?'$2 to $5':t.entry<10?'$5 to $10':t.entry<20?'$10 to $20':'$20 and up'],order:['Under $2','$2 to $5','$5 to $10','$10 to $20','$20 and up']},
+  hold:{l:'Time held',f:t=>{const m=t.hold/6e4;return [m<1?'Under 1 min':m<5?'1 to 5 min':m<15?'5 to 15 min':m<60?'15 to 60 min':'Over 1 hour']},order:['Under 1 min','1 to 5 min','5 to 15 min','15 to 60 min','Over 1 hour']},
+  size:{l:'Position size',f:t=>[t.qty<1000?'Under 1,000 sh':t.qty<5000?'1,000 to 5,000 sh':t.qty<10000?'5,000 to 10,000 sh':'10,000+ sh'],order:['Under 1,000 sh','1,000 to 5,000 sh','5,000 to 10,000 sh','10,000+ sh']},
+  side:{l:'Long or short',f:t=>[t.side==='long'?'Long':'Short']},
+};
+function group(ts,by){
+  const g=GROUPS[by],m=new Map();
+  for(const t of ts){if(!t.closed)continue;for(const k of g.f(t)){const x=m.get(k)||{k,list:[]};x.list.push(t);m.set(k,x)}}
+  const out=[...m.values()].map(x=>({...x,s:stats(x.list)}));
+  if(g.order)out.sort((a,b)=>g.order.indexOf(a.k)-g.order.indexOf(b.k));else if(g.sort==='key')out.sort((a,b)=>a.k<b.k?-1:1);else out.sort((a,b)=>b.s.net-a.s.net);
+  return out;
+}
+function barList(g){
+  const mx=Math.max(1,...g.map(x=>Math.abs(x.s.net))),neg=g.some(x=>x.s.net<0),pos=g.some(x=>x.s.net>0);
+  const z=neg&&pos?50:neg?100:0;
+  return `<div class="bars">${g.map(x=>{const w=Math.abs(x.s.net)/mx*(neg&&pos?50:100);const left=x.s.net>=0?z:z-w;
+    return `<div class="bar" data-k="${esc(x.k)}"><span title="${esc(x.k)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.k)} <span class="muted">(${x.s.n})</span></span><span class="track"><span class="zero" style="left:${z}%"></span><i style="left:${left}%;width:${Math.max(.5,w)}%;background:var(${x.s.net>=0?'--up':'--down'})"></i></span><span class="num ${cls(x.s.net)}" style="text-align:right">${money(x.s.net)}</span></div>`}).join('')}</div>`;
+}
+function vReports(){
+  if(!S.fills.length){main.innerHTML=emptyState();return}
+  const by=LS.get('tlj-rep','tag'),ts=filtered(),g=group(ts,by);
+  main.innerHTML=`<div class="row" style="margin:6px 0 12px"><label class="muted">Break down by <select id="repBy">${Object.entries(GROUPS).map(([k,v])=>`<option value="${k}"${k===by?' selected':''}>${v.l}</option>`).join('')}</select></label>
+    ${by==='hour'?`<span class="note">Times are ${S.tz==='Europe/London'?'UK':'New York'} time, when the trade started.</span>`:''}</div>
+    ${g.length?`<div class="card">${barList(g)}</div>
+    <div class="tbl" style="margin-top:12px"><table><thead><tr><th>${GROUPS[by].l}</th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Net P&amp;L</th><th class="n">Per trade</th><th class="n">Avg win</th><th class="n">Avg loss</th><th class="n">Profit factor</th></tr></thead><tbody>
+    ${g.map(x=>`<tr><td>${esc(x.k)}</td><td class="n">${x.s.n}</td><td class="n">${pct(x.s.winRate)}</td><td class="n ${cls(x.s.net)}">${money(x.s.net)}</td><td class="n ${cls(x.s.exp)}">${money(x.s.exp)}</td><td class="n">${money(x.s.avgW)}</td><td class="n">${money(x.s.avgL)}</td><td class="n">${isFinite(x.s.pf)?x.s.pf.toFixed(2):x.s.pf===Infinity?'∞':'–'}</td></tr>`).join('')}</tbody></table></div>`
+    :'<div class="card empty">No closed trades match these filters.</div>'}`;
+  $('repBy').onchange=e=>{LS.set('tlj-rep',e.target.value);render()};
+}
+function vDay(d){
+  const ts=TRADES.filter(t=>t.date===d).sort((a,b)=>a.open-b.open),s=stats(ts),note=(S.days[d]||{}).note||'';
+  main.innerHTML=`<div class="tvHead"><a href="#cal"><button>‹ Calendar</button></a><span class="sym">${dayLabel(d)}</span><span class="pnl ${cls(s.net)}">${money(s.net)}</span><span class="muted">${s.n} trades · win rate ${pct(s.winRate)}</span></div>
+  ${ts.length?tradeRows(ts,false):'<div class="card empty">No trades this day.</div>'}
+  <div class="card" style="margin-top:12px"><h3>Notes for the day <span class="saved"></span></h3><textarea id="dayNote" placeholder="How did you feel? What was your plan? What will you do differently tomorrow?">${esc(note)}</textarea></div>`;
+  wireRows(main);
+  $('dayNote').oninput=e=>{(S.days[d]=S.days[d]||{}).note=e.target.value;persist('meta')};
+}
+let chart=null;
+function vTrade(id){
+  const t=BYID.get(id);
+  if(!t){main.innerHTML='<div class="card empty">That trade is no longer in your journal. <a href="#trades">Back to trades</a></div>';return}
+  let list=filtered().sort((a,b)=>a.open-b.open);if(!list.some(x=>x.id===id))list=TRADES.slice().sort((a,b)=>a.open-b.open);const i=list.findIndex(x=>x.id===id),prev=list[i-1],next=list[i+1];
+  const m=meta(id),allTags=new Set(['Bull flag','Micro pullback','HOD break','Halt resume','VWAP reclaim','Red to green','Dip buy','Chased','Early exit','Held too long','Oversized']);
+  for(const x of Object.values(S.meta))for(const g of x.tags||[])allTags.add(g);
+  main.innerHTML=`<div class="tvHead"><a href="#trades"><button>‹ Trades</button></a>
+    <span class="sym">${esc(t.sym)}</span><span class="side ${t.side}" style="font-size:14px">${t.side.toUpperCase()}</span>
+    <span class="pnl ${cls(t.pnl)}">${t.closed?money(t.pnl):'Open'}</span><a href="#day/${t.date}" class="muted">${dayLabel(t.date)}</a>
+    <span class="grow"></span><button id="tPrev" ${prev?'':'disabled'}>‹ Previous</button><button id="tNext" ${next?'':'disabled'}>Next ›</button></div>
+  <div id="tchart"><div class="msg">Loading chart…</div></div>
+  <div class="tvGrid">
+    <div class="card"><h3>Tags and notes <span class="saved"></span></h3>
+      <div class="tagEdit" id="tagEdit"></div>
+      <textarea id="tNote" placeholder="Why did you take it? Where was your stop? What did you see on the tape?">${esc(m.note||'')}</textarea>
+      <datalist id="tagList">${[...allTags].sort().map(g=>`<option value="${esc(g)}">`).join('')}</datalist></div>
+    <div class="card"><h3>Details</h3><dl class="kv">
+      <dt>Shares</dt><dd>${shares(t.qty)}</dd>
+      <dt>Average entry</dt><dd>${px(t.entry)}</dd><dt>Average exit</dt><dd>${t.closed?px(t.exit):'–'}</dd>
+      <dt>Price move</dt><dd class="${cls(t.closed?(t.exit-t.entry)*t.dir:0)}">${t.closed?((t.exit-t.entry)*t.dir>=0?'+':'')+((t.exit-t.entry)*t.dir).toFixed(t.entry<1?4:2)+' ('+(((t.exit-t.entry)/t.entry*t.dir)*100).toFixed(1)+'%)':'–'}</dd>
+      <dt>Gross P&amp;L</dt><dd class="${cls(t.gross)}">${money(t.gross)}</dd><dt>Fees</dt><dd>${money(-t.fees,false)}</dd>
+      <dt>Opened</dt><dd>${tm(t.open)}</dd><dt>Closed</dt><dd>${t.closed?tm(t.close):'–'}</dd><dt>Held</dt><dd>${t.closed?dur(t.hold):'–'}</dd>
+      <dt>Source</dt><dd>${esc(t.src||'')}</dd></dl></div>
+  </div>
+  <h2>Executions</h2>
+  <div class="tbl"><table><thead><tr><th>Time</th><th>Side</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Position after</th><th class="n">Fee</th></tr></thead><tbody>
+  ${(()=>{let p=0;return t.ex.map(e=>{p+=e.side==='B'?e.qty:-e.qty;return `<tr><td class="num">${tm(e.t)}</td><td><span class="side ${e.side==='B'?'long':'short'}">${e.side==='B'?'BUY':'SELL'}</span></td><td class="n">${shares(e.qty)}</td><td class="n">${px(e.price)}</td><td class="n">${shares(p)}</td><td class="n">${e.fee?money(e.fee,false):'–'}</td></tr>`}).join('')})()}
+  </tbody></table></div>
+  <div class="row" style="margin-top:16px"><button class="danger" id="delT">Delete this trade</button><span class="note" id="delNote"></span></div>`;
+  $('tPrev').onclick=()=>prev&&(location.hash='#trade/'+encodeURIComponent(prev.id));
+  $('tNext').onclick=()=>next&&(location.hash='#trade/'+encodeURIComponent(next.id));
+  $('tNote').oninput=e=>{meta(id).note=e.target.value;persist('meta')};
+  const drawTags=()=>{const box=$('tagEdit');box.innerHTML=meta(id).tags.map((g,k)=>`<span class="tag">${esc(g)}<button aria-label="Remove ${esc(g)}" data-k="${k}">×</button></span>`).join('')+'<input type="text" id="tagIn" list="tagList" placeholder="Add a tag, press Enter">';
+    box.querySelectorAll('button').forEach(b=>b.onclick=()=>{meta(id).tags.splice(+b.dataset.k,1);persist('meta');refreshTags();drawTags()});
+    const inp=$('tagIn');inp.onkeydown=e=>{if(e.key==='Enter'&&inp.value.trim()){const v=inp.value.trim().slice(0,40);if(!meta(id).tags.includes(v))meta(id).tags.push(v);persist('meta');refreshTags();drawTags();$('tagIn').focus()}};
+    inp.onchange=()=>{if(allTags.has(inp.value.trim()))inp.onkeydown({key:'Enter'})}};
+  drawTags();
+  let armed=false;$('delT').onclick=()=>{if(!armed){armed=true;$('delT').textContent='Click again to delete';$('delNote').textContent='This removes its executions from your journal.';return}
+    const ids=new Set(t.ex.map(e=>e.id));S.fills=S.fills.filter(f=>!ids.has(f.id));delete S.meta[id];persist('fills');persist('meta');build();location.hash='#trades'};
+  drawTradeChart(t);
+}
+const barCache=new Map();
+async function drawTradeChart(t){
+  const box=$('tchart'),L=window.LightweightCharts;
+  if(chart){try{chart.remove()}catch(e){}chart=null}
+  if(!L){box.innerHTML='<div class="msg">The chart library could not load.</div>';return}
+  let bars;
+  const from=t.open-45*6e4,to=Math.max(t.close,t.open)+45*6e4;
+  try{
+    if(barCache.has(t.id))bars=barCache.get(t.id);
+    else if(S.mode==='app'&&S.hasAlpaca){bars=(await api(`/api/journal/bars?sym=${encodeURIComponent(t.sym)}&from=${from}&to=${to}`)).bars}
+    else if(t.src==='Example'){bars=fakeBars(t,from,to)}
+    else{box.innerHTML=`<div class="msg">${S.mode==='app'?'Add your Alpaca keys in Tapeline Settings to see charts for your trades.':'Charts for your own trades appear when you open the journal from Tapeline, which fetches the candles with your Alpaca keys.'}</div>`;return}
+    barCache.set(t.id,bars);
+  }catch(e){box.innerHTML=`<div class="msg">Could not load the chart: ${esc(e.message)}</div>`;return}
+  if(location.hash!=='#trade/'+encodeURIComponent(t.id))return;
+  if(!bars.length){box.innerHTML='<div class="msg">No candles found for this trade.</div>';return}
+  box.innerHTML='';
+  const off=tzOff(t.open,S.tz)/1000,sh=s=>s+off;
+  const c=L.createChart(box,{autoSize:true,layout:{background:{color:'transparent'},textColor:css('--mute'),fontFamily:'JetBrains Mono'},grid:{vertLines:{color:alpha(css('--line'),.5)},horzLines:{color:alpha(css('--line'),.5)}},
+    rightPriceScale:{borderColor:css('--line')},timeScale:{borderColor:css('--line'),timeVisible:true,secondsVisible:false},crosshair:{mode:0},localization:{priceFormatter:p=>px(p)}});
+  chart=c;
+  const up=css('--up'),dn=css('--down');
+  const cs=c.addSeries(L.CandlestickSeries,{upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderVisible:false,priceLineVisible:false});
+  cs.setData(bars.map(b=>({time:sh(b.time),open:b.open,high:b.high,low:b.low,close:b.close})));
+  const vs=c.addSeries(L.HistogramSeries,{priceFormat:{type:'volume'},priceScaleId:'',lastValueVisible:false,priceLineVisible:false});
+  vs.priceScale().applyOptions({scaleMargins:{top:.8,bottom:0}});
+  vs.setData(bars.map(b=>({time:sh(b.time),value:b.volume,color:alpha(b.close>=b.open?up:dn,.35)})));
+  // VWAP from the first candle shown
+  let pv=0,vv=0;const vw=c.addSeries(L.LineSeries,{color:css('--sig'),lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+  vw.setData(bars.map(b=>{pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;return {time:sh(b.time),value:vv?pv/vv:b.close}}));
+  const mk=t.ex.map(e=>({time:sh(Math.floor(e.t/6e4)*60),position:e.side==='B'?'belowBar':'aboveBar',color:e.side==='B'?css('--blue'):css('--sig'),shape:e.side==='B'?'arrowUp':'arrowDown',text:`${e.side==='B'?'B':'S'} ${shares(e.qty)} @ ${px(e.price)}`}));
+  if(L.createSeriesMarkers)L.createSeriesMarkers(cs,mk);
+  if(t.entry)cs.createPriceLine({price:t.entry,color:css('--blue'),lineStyle:2,lineWidth:1,axisLabelVisible:true,title:'avg entry'});
+  if(t.closed&&t.exit)cs.createPriceLine({price:t.exit,color:css('--sig'),lineStyle:2,lineWidth:1,axisLabelVisible:true,title:'avg exit'});
+  c.timeScale().fitContent();
+  if(t.src==='Example')box.insertAdjacentHTML('beforeend','<span class="badge" style="position:absolute;left:10px;top:8px;z-index:3">Example candles</span>');
+}
+
+/* ---------- import ---------- */
+function vImport(){
+  main.innerHTML=`<div class="stack" style="margin-top:6px">
+  ${S.mode==='app'?`<div class="card"><h3>Alpaca</h3>
+    ${S.hasAlpaca?`<p>Tapeline brings in your filled orders from your ${S.paper?'<b>paper</b>':'<b>live</b>'} Alpaca account, using the keys in Tapeline Settings. It syncs each time you open the journal.</p>
+    <div class="row"><button class="primary" onclick="doSync()">Sync now</button><span class="note">${S.lastSync?'Last synced up to '+new Date(S.lastSync).toLocaleString('en-GB'):'Not synced yet.'}</span></div>`
+    :'<p>Add your Alpaca key and secret in Tapeline Settings, then come back here to sync your trades.</p>'}</div>`
+  :`<div class="card"><h3>Your journal in this browser</h3><p class="note" style="margin:0">Trades you add here are saved in this browser only. Inside the Tapeline app the journal syncs your Alpaca trades by itself and saves them on your PC.</p></div>`}
+  <div class="card"><h3>Import a CSV file from your broker</h3>
+    <p class="note">Export your executions or trade history from your broker as CSV. Tapeline finds the date, symbol, side, shares and price columns. Check the matches below before importing. Importing the same file twice won't double up.</p>
+    <input type="file" id="csvFile" accept=".csv,text/csv,.txt">
+    <div id="csvMap"></div></div>
+  <div class="card"><h3>Example trades</h3><p class="note">Fill the journal with made-up trades to see how it works. You can remove them with one click.</p>
+    <div class="row"><button onclick="loadSample()">Load example trades</button><button id="rmSample">Remove example trades</button></div></div>
+  <div class="card"><h3>Backup</h3><p class="note">Save everything (trades, tags, notes) to one file, or restore it on another computer.</p>
+    <div class="row"><button id="expBtn">Download backup</button><label><button onclick="this.nextElementSibling.click()">Restore from backup…</button><input type="file" id="restFile" accept=".json" hidden></label>
+    <span class="grow"></span><button class="danger" id="clrBtn">Clear journal</button></div></div>
+  </div>`;
+  $('csvFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>csvMapper(r.result,f.name);r.readAsText(f)};
+  $('rmSample').onclick=()=>{const n=S.fills.length;S.fills=S.fills.filter(f=>f.src!=='Example');for(const k of Object.keys(S.meta))if(k.includes('ex:'))delete S.meta[k];persist('fills');persist('meta');build();toast(`Removed ${n-S.fills.length} example executions.`)};
+  $('expBtn').onclick=()=>{const blob=new Blob([JSON.stringify({app:'Tapeline Journal',version:1,saved:new Date().toISOString(),fills:S.fills,trades:S.meta,days:S.days})],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`tapeline-journal-${todayET()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+  $('restFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!Array.isArray(j.fills))throw 0;const have=new Set(S.fills.map(x=>x.id));let n=0;for(const x of j.fills)if(!have.has(x.id)){S.fills.push(x);n++}
+    Object.assign(S.meta,j.trades||{});Object.assign(S.days,j.days||{});persist('fills');persist('meta');build();toast(`Restored ${n} executions and your notes.`)}catch(err){toast('That file is not a Tapeline Journal backup.')}};r.readAsText(f)};
+  let armed=false;$('clrBtn').onclick=()=>{if(!armed){armed=true;$('clrBtn').textContent='Click again to clear everything';return}S.fills=[];S.meta={};S.days={};persist('fills');persist('meta');build();toast('Journal cleared.');render()};
+}
+function parseCSV(text){
+  text=text.replace(/^\ufeff/,'');
+  const l1=text.split(/\r?\n/).slice(0,5).join('\n'),cnt=ch=>l1.split(ch).length;
+  const sep=[',',';','\t'].sort((a,b)=>cnt(b)-cnt(a))[0];
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===sep){row.push(f);f=''}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);f='';if(row.some(x=>x.trim()))rows.push(row);row=[]}
+    else f+=c}
+  row.push(f);if(row.some(x=>x.trim()))rows.push(row);
+  return rows.map(r=>r.map(x=>x.trim()));
+}
+const FIELDS=[
+  ['date','Date (or date and time)',/^(date|trade ?date|exec(ution)? ?date|date ?time|datetime|timestamp|transaction_time|filled ?at|time ?stamp|activity ?date|run ?date)$/i],
+  ['time','Time (if separate)',/^(time|exec(ution)? ?time|trade ?time|fill ?time)$/i],
+  ['sym','Symbol',/^(symbol|ticker|sym|instrument|security|underlying|stock)$/i],
+  ['side','Buy or sell',/^(side|action|b\/s|buy\/sell|buy ?sell|type|trans(action)? ?type|direction)$/i],
+  ['qty','Shares',/^(qty|quantity|shares|filled ?qty|size|volume|exec ?qty|filled)$/i],
+  ['price','Price',/^(price|avg ?price|fill ?price|exec(ution)? ?price|filled ?avg ?price|trade ?price|t\. ?price|average ?price)$/i],
+  ['fee','Fees (optional)',/^(commission|commissions|fee|fees|comm|comm\/fee|total ?fees|ecn ?fee)$/i],
+];
+let csvRows=null;
+function csvMapper(text,name){
+  const rows=parseCSV(text);
+  // skip any title lines above the real header (some brokers add them)
+  let h=0;for(let i=0;i<Math.min(rows.length,15);i++){if(FIELDS.filter(f=>rows[i].some(c=>f[2].test(c))).length>=3){h=i;break}}
+  const head=rows[h]||[],data=rows.slice(h+1).filter(r=>r.length>=3);
+  csvRows={head,data,name};
+  const guess={};for(const [k,,re] of FIELDS){const i=head.findIndex(c=>re.test(c));if(i>=0&&!Object.values(guess).includes(i))guess[k]=i}
+  $('csvMap').innerHTML=`<p><b>${esc(name)}</b>: ${data.length} rows.</p>
+   <div class="row" style="align-items:flex-end;gap:10px">${FIELDS.map(([k,l])=>`<label class="muted" style="display:flex;flex-direction:column;font-size:12px">${l}<select data-k="${k}"><option value="">(none)</option>${head.map((c,i)=>`<option value="${i}"${guess[k]===i?' selected':''}>${esc(c||'Column '+(i+1))}</option>`).join('')}</select></label>`).join('')}
+   <label class="muted" style="display:flex;flex-direction:column;font-size:12px">Times in the file are<select id="csvTz"><option value="America/New_York">New York time</option><option value="Europe/London">UK time</option><option value="UTC">UTC</option></select></label></div>
+   <div id="csvPrev" style="margin-top:12px"></div>
+   <div class="row" style="margin-top:12px"><button class="primary" id="csvGo">Import</button><span id="csvMsg" class="note"></span></div>`;
+  $('csvMap').querySelectorAll('select').forEach(s=>s.onchange=csvPreview);
+  $('csvGo').onclick=csvImport;csvPreview();
+}
+function csvMapping(){const m={};$('csvMap').querySelectorAll('select[data-k]').forEach(s=>{if(s.value!=='')m[s.dataset.k]=+s.value});return m}
+function parseWhen(ds,ts,tz){
+  let s=(ds||'')+(ts?' '+ts:'');s=s.trim();if(!s)return NaN;
+  if(/[zZ]$|[+-]\d\d:?\d\d$/.test(s)&&/\d{4}-\d\d-\d\d/.test(s)){const t=Date.parse(s.replace(' ','T'));if(!isNaN(t))return t}
+  let y,mo,d,rest;let m;
+  if(m=s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[T ,]*(.*)$/)){[,y,mo,d,rest]=m}
+  else if(m=s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})[ ,]*(.*)$/)){[,mo,d,y,rest]=m;if(y.length===2)y='20'+y;if(+mo>12){[mo,d]=[d,mo]}}
+  else if(m=s.match(/^(\d{8})[ ,-]*(.*)$/)){y=m[1].slice(0,4);mo=m[1].slice(4,6);d=m[1].slice(6);rest=m[2]}
+  else{const t=Date.parse(s);return t}
+  let h=0,mi=0,se=0;const tmm=(rest||'').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(am|pm)?/i);
+  if(tmm){h=+tmm[1];mi=+tmm[2];se=+(tmm[3]||0);if(tmm[4]){const pm=/pm/i.test(tmm[4]);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}}
+  else if(/^\d{6}$/.test((rest||'').trim())){const r=rest.trim();h=+r.slice(0,2);mi=+r.slice(2,4);se=+r.slice(4)}
+  return tz==='UTC'?Date.UTC(+y,+mo-1,+d,h,mi,se):zoned(+y,+mo,+d,h,mi,se,tz);
+}
+const num=s=>{if(s==null)return NaN;let v=String(s).replace(/[$,\s]/g,'');const neg=/^\(.*\)$/.test(v);v=v.replace(/[()]/g,'');return neg?-+v:+v};
+function csvParseRows(){
+  const m=csvMapping(),tz=$('csvTz').value,out=[],bad=[],seen=new Map();
+  for(const r of csvRows.data){
+    const g=k=>m[k]!=null?r[m[k]]:'';
+    const sym=(g('sym')||'').toUpperCase().replace(/[^A-Z0-9.]/g,'');
+    let qty=num(g('qty')),price=num(g('price')),sideS=(g('side')||'').toLowerCase().trim(),t=parseWhen(g('date'),g('time'),tz),fee=Math.abs(num(g('fee')))||0;
+    let side=/^(b|buy|bot|bought|long|buy to cover|cover|btc|bc)/.test(sideS)?'B':/^(s|sell|sld|sold|short|ss|sell short|sshrt|sell to open)/.test(sideS)?'S':'';
+    if(!side&&qty<0)side='S';if(!side&&qty>0&&m.side==null)side='B';
+    qty=Math.abs(qty);
+    if(!sym||!side||!(qty>0)||!(price>0)||isNaN(t)){bad.push(r);continue}
+    const key=`${t}|${sym}|${side}|${qty}|${price}`,n=(seen.get(key)||0)+1;seen.set(key,n);
+    out.push({id:'csv:'+key+'#'+n,t,sym,side,qty,price,fee,src:'CSV '+csvRows.name.slice(0,40)});
+  }
+  return {out,bad};
+}
+function csvPreview(){
+  const m=csvMapping(),miss=['date','sym','side','qty','price'].filter(k=>m[k]==null&&!(k==='side'));
+  if(miss.length){$('csvPrev').innerHTML=`<p class="err">Pick the ${miss.map(k=>FIELDS.find(f=>f[0]===k)[1].toLowerCase()).join(', ')} column${miss.length>1?'s':''}.</p>`;$('csvGo').disabled=true;return}
+  const {out,bad}=csvParseRows();$('csvGo').disabled=!out.length;
+  $('csvPrev').innerHTML=`<p class="note">${out.length} executions ready${bad.length?`, <span class="err">${bad.length} rows skipped</span> (missing a date, symbol, side, shares or price, or not a trade)`:''}. First few:</p>
+  <div class="tbl"><table><thead><tr><th>When (${S.tz==='Europe/London'?'UK':'NY'})</th><th>Symbol</th><th>Side</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Fee</th></tr></thead><tbody>
+  ${out.slice(0,6).map(f=>`<tr><td class="num">${etDate(f.t)} ${tm(f.t)}</td><td>${esc(f.sym)}</td><td>${f.side==='B'?'BUY':'SELL'}</td><td class="n">${shares(f.qty)}</td><td class="n">${px(f.price)}</td><td class="n">${f.fee?money(f.fee,false):'–'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function csvImport(){
+  const {out}=csvParseRows(),have=new Set(S.fills.map(f=>f.id));let n=0;
+  for(const f of out)if(!have.has(f.id)){S.fills.push(f);n++}
+  persist('fills');build();
+  $('csvMsg').textContent=`Imported ${n} new executions${out.length-n?` (${out.length-n} were already in your journal)`:''}.`;
+  toast(`Imported ${n} executions. See them under Trades.`);
+}
+
+/* ---------- Alpaca sync (inside Tapeline) ---------- */
+async function doSync(quiet){
+  const b=$('syncBtn');b.disabled=true;b.textContent='Syncing…';
+  try{const j=await api('/api/journal/sync',{method:'POST'});S.fills=j.fills;S.lastSync=j.lastSync;build();if(!quiet||j.added){toast(j.added?`Added ${j.added} new executions from Alpaca.`:'Up to date: no new trades on Alpaca.');render()}}
+  catch(e){toast('Sync failed: '+e.message,7000)}
+  finally{b.disabled=false;b.textContent='Sync Alpaca'}
+}
+
+/* ---------- example trades ---------- */
+function loadSample(){
+  let seed=20261201;const rnd=()=>(seed=(seed*1664525+1013904223)>>>0)/2**32,pick=a=>a[Math.floor(rnd()*a.length)];
+  const syms=['KTRA','NVOX','BRLS','QMCO','HSDT','ZVSA','MULN','TPET','SNTG','LIXT','GDHG','AREB'];
+  const setups=['Bull flag','Micro pullback','HOD break','Halt resume','VWAP reclaim','Red to green'],mistakes=['Chased','Early exit','Held too long','Oversized'];
+  const fills=[],tagPlan=[];let n=0,d=addDays(todayET(),-63);
+  const end=todayET();
+  while(d<end){
+    d=addDays(d,1);const wd=new Date(d+'T12:00:00Z').getUTCDay();if(wd===0||wd===6)continue;
+    const k=Math.floor(rnd()*5);
+    for(let j=0;j<k;j++){
+      const [y,mo,dd]=d.split('-').map(Number),sym=pick(syms),short=rnd()<.12,dir=short?-1:1;
+      const mins=rnd()<.7?Math.floor(rnd()*90):Math.floor(rnd()*-300+30);// most trades in the first 90 minutes, some premarket
+      let t=zoned(y,mo,dd,9,30,0,'America/New_York')+mins*6e4+Math.floor(rnd()*60)*1e3;
+      const price=+(1.5+rnd()*14).toFixed(2),size=Math.round((500+rnd()*4500)/100)*100,setup=pick(setups);
+      const edge={'Bull flag':.62,'Micro pullback':.66,'HOD break':.5,'Halt resume':.45,'VWAP reclaim':.55,'Red to green':.52}[setup];
+      const win=rnd()<edge,mv=price*(win?.015+rnd()*.06:-(.008+rnd()*.03))*dir;
+      const ins=rnd()<.45?2:1,outs=1+Math.floor(rnd()*3),id0=n;
+      let pos=0;const tick=v=>+(price<1?v.toFixed(4):v.toFixed(2));
+      for(let i=0;i<ins;i++){const q=i===ins-1?size-pos:Math.round(size/ins/100)*100;pos+=q;fills.push({id:'ex:'+(n++),t,sym,side:dir>0?'B':'S',qty:q,price:tick(price+(i?mv*.15:0)),fee:0,src:'Example'});t+=(20+rnd()*90)*1e3}
+      for(let i=0;i<outs;i++){const q=i===outs-1?pos:Math.round(pos/(outs-i)/100)*100;pos-=q;fills.push({id:'ex:'+(n++),t,sym,side:dir>0?'S':'B',qty:q,price:tick(price+mv*(.6+.4*(i+1)/outs)),fee:0,src:'Example'});t+=(30+rnd()*240)*1e3}
+      const tags=[setup];if(!win&&rnd()<.5)tags.push(pick(mistakes));
+      tagPlan.push({id0,tags,note:win?'Clean entry on the first pullback, sold into strength.':'Got shaken out. Should have waited for confirmation.'});
+    }
+  }
+  const have=new Set(S.fills.map(f=>f.id));
+  for(const f of fills)if(!have.has(f.id))S.fills.push(f);
+  build();
+  for(const p of tagPlan){const t=TRADES.find(x=>x.ex[0].id==='ex:'+p.id0);if(t&&!S.meta[t.id])S.meta[t.id]={tags:p.tags,note:rnd()<.35?p.note:''}}
+  persist('fills');persist('meta');refreshTags();
+  toast('Loaded example trades. Remove them any time from Import.');
+  if(location.hash==='#import'||!location.hash)location.hash='#dash';else render();
+}
+// made-up 1 minute candles that pass through the example trade's fill prices
+function fakeBars(t,from,to){
+  let seed=t.open%100000;const rnd=()=>(seed=(seed*1664525+1013904223)>>>0)/2**32;
+  const anchors=t.ex.map(e=>({m:Math.floor(e.t/6e4),p:e.price})),start=Math.floor(from/6e4),end=Math.floor(to/6e4);
+  const pre=anchors[0].p*(1+(rnd()-.55)*.04*t.dir);anchors.unshift({m:start,p:pre});anchors.push({m:end,p:anchors[anchors.length-1].p*(1+(rnd()-.5)*.05)});
+  const out=[];let last=pre;
+  for(let m=start;m<=end;m++){
+    let a=anchors[0],b=anchors[anchors.length-1];for(let i=0;i<anchors.length-1;i++)if(m>=anchors[i].m&&m<=anchors[i+1].m){a=anchors[i];b=anchors[i+1];break}
+    const f=b.m===a.m?1:(m-a.m)/(b.m-a.m),target=a.p+(b.p-a.p)*f,noise=target*.004*(rnd()-.5);
+    const open=last,close=target+noise,hi=Math.max(open,close)*(1+rnd()*.004),lo=Math.min(open,close)*(1-rnd()*.004);
+    const hit=anchors.filter(x=>x.m===m).map(x=>x.p);
+    out.push({time:m*60,open,high:Math.max(hi,...hit),low:Math.min(lo,...hit),close,volume:Math.round(5e3+rnd()*6e4*(hit.length?3:1))});last=close;
+  }
+  return out;
+}
+
+/* ---------- router ---------- */
+function render(){
+  hideTip();if(chart&&!location.hash.startsWith('#trade/')){try{chart.remove()}catch(e){}chart=null}
+  const h=location.hash||'#dash',[v,arg]=[h.split('/')[0],decodeURIComponent(h.split('/').slice(1).join('/'))];
+  document.querySelectorAll('#nav a').forEach(a=>{if(a.getAttribute('href')===v||(v==='#trade'&&a.getAttribute('href')==='#trades')||(v==='#day'&&a.getAttribute('href')==='#cal'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+  $('filters').hidden=v==='#import'||v==='#trade'||v==='#day';
+  ({'#dash':vDash,'#trades':vTrades,'#cal':vCal,'#reports':vReports,'#import':vImport,'#trade':()=>vTrade(arg),'#day':()=>vDay(arg)}[v]||vDash)();
+}
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(!location.hash||location.hash==='#dash')render()},150)});
+
+(async()=>{
+  await load();
+  bindFilters();build();
+  $('modeBadge').textContent=S.mode==='app'?(S.hasAlpaca?(S.paper?'Alpaca paper account':'Alpaca live account'):'No Alpaca keys yet'):'Saved in this browser';
+  if(S.mode==='app'&&S.hasAlpaca){$('syncBtn').hidden=false;$('syncBtn').onclick=()=>doSync()}
+  render();
+  if(S.mode==='app'&&S.hasAlpaca)doSync(true);
+})();
+</script>
+</body>
+</html>
