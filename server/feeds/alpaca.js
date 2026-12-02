@@ -10,6 +10,7 @@ const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) =
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fs = require('fs');
 const path = require('path');
+const { NO_PRICE, NO_VOL } = require('../engine');
 // run fn over items, a few at a time (Alpaca allows plenty of requests per minute on the paid plan)
 async function pmap(items, n, fn) {
   const out = []; let i = 0;
@@ -269,6 +270,31 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
         for (const b of ((j.bars || {})[sym] || [])) out.push({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v });
         token = j.next_page_token;
       } while (token && ++pages < 5);
+      return out;
+    },
+    // real 10 second candles for the time before Tapeline started, built from the individual trades
+    // (Alpaca has no seconds candles), with the same rules for odd-lot and late prints as live trades
+    trades10: async (sym, startMs, endMs) => {
+      const out = [];
+      let pend = { t: 0, v: 0 };
+      let token = '', pages = 0;
+      do {
+        const j = await get(`${DATA}/v2/stocks/trades?symbols=${encodeURIComponent(sym)}&start=${new Date(startMs).toISOString()}&end=${new Date(endMs).toISOString()}&limit=10000&feed=${feed}&sort=asc${token ? '&page_token=' + token : ''}`);
+        for (const x of ((j.trades || {})[sym] || [])) {
+          const c = x.c || [], t = Math.floor(Date.parse(x.t) / 10000) * 10;
+          const size = c.some(k => NO_VOL.has(k)) ? 0 : x.s, priced = !c.some(k => NO_PRICE.has(k));
+          let b = out[out.length - 1];
+          if (!b || b.time !== t) {
+            if (b && t < b.time) continue;
+            // volume from prints that can't set the price waits for the first proper trade in its 10 seconds
+            if (!priced) { if (pend.t !== t) pend = { t, v: 0 }; pend.v += size; continue; }
+            b = { time: t, open: x.p, high: x.p, low: x.p, close: x.p, volume: pend.t === t ? pend.v : 0 }; out.push(b);
+          }
+          if (priced) { if (x.p > b.high) b.high = x.p; if (x.p < b.low) b.low = x.p; b.close = x.p; }
+          b.volume += size;
+        }
+        token = j.next_page_token;
+      } while (token && ++pages < 40);
       return out;
     },
     // 15 min, 1 hour, 4 hour, daily and weekly candles, as far back as is useful for each

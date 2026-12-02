@@ -250,4 +250,4 @@ class Engine extends EventEmitter {
   }
 }
 
-module.exports = { Engine, classify, etParts, isRegular, expectedFrac };
+module.exports = { Engine, classify, etParts, isRegular, expectedFrac, NO_PRICE, NO_VOL };

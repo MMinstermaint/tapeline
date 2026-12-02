@@ -342,7 +342,7 @@ const LINKS=[{k:'red',n:'Red',c:'#ef5b61'},{k:'green',n:'Green',c:'#35c47a'},{k:
 const LCOL=k=>(LINKS.find(l=>l.k===k)||{}).c;
 const sel=(()=>{const v=LS.get('tl-sel',null);return v&&typeof v==='object'?v:typeof v==='string'?{red:v}:{}})();
 const cur=v=>v.color==='none'?v.pin:sel[v.color];
-const chartBars={},rowCache={};
+const chartBars={},rowCache={},secHist={};
 const getRow=sym=>sym?(bySym[sym]||rowCache[sym]||null):null;
 
 /* ---------- derived values ---------- */
@@ -560,7 +560,10 @@ function bucketOf(T,t,last){
 function candlesFor(sym,T){
   const out=[];
   if(!T.h){
-    for(const b of chartBars[sym]||[]){const t=Math.floor(b.time/T.s)*T.s;const o=out[out.length-1];
+    // 10s: only true 10 second candles (built from trades), never 1 minute history squeezed into 10s slots
+    let src=chartBars[sym]||[];
+    if(T.s<60){const live=src.filter(b=>!b.m),first=live.length?live[0].time:Infinity;src=(secHist[sym]||[]).filter(b=>b.time<first).concat(live)}
+    for(const b of src){const t=Math.floor(b.time/T.s)*T.s;const o=out[out.length-1];
       if(o&&o.time===t){o.high=Math.max(o.high,b.high);o.low=Math.min(o.low,b.low);o.close=b.close;o.volume+=b.volume}else out.push({time:t,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})}
     return out;
   }
@@ -975,7 +978,7 @@ function connect(){
       if(!paused)views.forEach(v=>{if(v.kind==='chart'&&m.bars[v.sym()])v.update()})}
     else if(m.type==='refreshCharts'){for(const k in histBars)delete histBars[k];for(const k in histAsked)delete histAsked[k];syncSubs(true)}
     else if(m.type==='hist'){histBars[m.sym+'|'+m.tf]={at:m.at,bars:m.bars};views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym&&TF(v.tf).h===m.tf){v.key='';v.update()}})}
-    else if(m.type==='bars'){chartBars[m.sym]=m.bars;if(m.row)rowCache[m.sym]=m.row;views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym){v.key='';v.update()}else if(v.kind==='details')v.update()})}};
+    else if(m.type==='bars'){chartBars[m.sym]=m.bars;secHist[m.sym]=m.s10||[];if(m.row)rowCache[m.sym]=m.row;views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym){v.key='';v.update()}else if(v.kind==='details')v.update()})}};
   ws.onclose=()=>{$('dot').style.background='var(--down)';$('feedName').textContent='Disconnected, retrying...';subs=new Set();setTimeout(connect,Math.min(10000,1000*2**retry++))};
 }
 /* ---------- theme (saved in this browser, applies instantly) ---------- */

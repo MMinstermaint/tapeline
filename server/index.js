@@ -83,12 +83,12 @@ async function startFeed() {
   const gen = ++generation;
   try { feed.stop && feed.stop(); } catch {}
   engine.clearAll();
-  histCache.clear();
+  histCache.clear(); s10Cache.clear();
   for (const ws of wss.clients) send(ws, { type: 'reset' });
   if (settings.feed === 'alpaca' && settings.alpacaKey && settings.alpacaSecret) {
     feed = { name: 'Connecting to Alpaca...', clock: () => Date.now(), stop() { ctl.stopped = true; } };
     const ctl = { stopped: false, sockets: [], onReconnect: () => {
-      histCache.clear(); tfCache.clear();
+      histCache.clear(); tfCache.clear(); s10Cache.clear();
       for (const ws of wss.clients) send(ws, { type: 'refreshCharts' });
     } };
     try {
@@ -241,10 +241,10 @@ wss.on('connection', ws => {
     }
     if (m.type === 'chart' && typeof m.sym === 'string') {
       if (ws.charts.size < 24) ws.charts.add(m.sym);
-      chartBars(m.sym).then(bars => {
+      Promise.all([chartBars(m.sym), secBars(m.sym)]).then(([bars, s10]) => {
         if (!ws.charts.has(m.sym)) return;
         const s = engine.S.get(m.sym);
-        send(ws, { type: 'bars', sym: m.sym, bars, row: s ? engine.row(s) : null });
+        send(ws, { type: 'bars', sym: m.sym, bars, s10, row: s ? engine.row(s) : null });
       });
     }
   });
@@ -263,8 +263,24 @@ async function chartBars(sym) {
   const firstMin = Math.floor(first / 60) * 60;
   const liveMins = new Set(live.map(b => Math.floor(b.time / 60) * 60));
   const settled = Math.floor(Date.now() / 60000) * 60 - 60; // only fill minutes that have finished
-  const fill = h.bars.filter(b => b.time < firstMin || (!liveMins.has(b.time) && b.time < settled));
+  // m: a 1 minute candle from history, which the 10 second chart must not show as if it were 10 seconds
+  const fill = h.bars.filter(b => b.time < firstMin || (!liveMins.has(b.time) && b.time < settled)).map(b => ({ ...b, m: 1 }));
   return fill.concat(live).sort((a, b) => a.time - b.time);
+}
+// 10 second candles for the hour before Tapeline started streaming this stock, built from trades
+const s10Cache = new Map();
+async function secBars(sym) {
+  if (!feed.trades10) return [];
+  const c = s10Cache.get(sym);
+  if (c) return c;
+  const live = engine.bars(sym);
+  const end = live.length ? live[0].time * 1000 : Date.now();
+  let bars = [];
+  try { bars = await feed.trades10(sym, Math.max(end - 60 * 60e3, Date.now() - 20 * 3600e3), end); }
+  catch (e) { log(`10 second history for ${sym} failed: ${e.message}`); return []; }
+  s10Cache.set(sym, bars);
+  if (s10Cache.size > 60) s10Cache.delete(s10Cache.keys().next().value);
+  return bars;
 }
 const HIST_TF = { '15Min': 900, '1Hour': 3600, '4Hour': 14400, '1Day': 86400, '1Week': 604800 };
 const tfCache = new Map();
