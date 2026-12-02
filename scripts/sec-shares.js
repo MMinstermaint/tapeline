@@ -36,19 +36,26 @@ async function get(url) {
   }
   console.log('companies from quarterly lists:', Object.keys(best).length);
   // the rest, one company at a time (SEC allows 10 requests a second; stay under that)
-  const missing = Object.keys(symsOf).filter(cik => !best[cik]);
+  // a number more than ~13 months old is likely out of date (share counts change), so leave it out
+  const cutoff = new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10);
+  const missing = Object.keys(symsOf).filter(cik => !best[cik] || best[cik].end < cutoff);
   console.log('looking up one by one:', missing.length);
   let n = 0;
   for (const cik of missing) {
     try {
-      const j = await get(`https://data.sec.gov/api/xbrl/companyconcept/CIK${String(cik).padStart(10, '0')}/dei/EntityCommonStockSharesOutstanding.json`);
-      for (const x of (j && j.units && j.units.shares) || []) keep(cik, x.val, x.end);
+      // all of the company's tagged numbers in one call; take the newest share count from the cover page,
+      // the balance sheet (US GAAP) or, for foreign companies, the IFRS equivalent
+      const j = await get(`https://data.sec.gov/api/xbrl/companyfacts/CIK${String(cik).padStart(10, '0')}.json`);
+      const f = (j && j.facts) || {};
+      for (const [tax, tag] of [['dei', 'EntityCommonStockSharesOutstanding'], ['us-gaap', 'CommonStockSharesOutstanding'], ['ifrs-full', 'NumberOfSharesOutstanding'], ['ifrs-full', 'NumberOfSharesIssued']]) {
+        for (const x of (f[tax] && f[tax][tag] && f[tax][tag].units && f[tax][tag].units.shares) || []) keep(cik, x.val, x.end);
+      }
     } catch (e) { console.log(e.message); }
     if (++n % 500 === 0) console.log(n);
     await sleep(130);
   }
   const shares = {};
-  for (const [cik, b] of Object.entries(best)) for (const t of symsOf[cik] || []) shares[t] = [b.v, b.end];
+  for (const [cik, b] of Object.entries(best)) if (b.end >= cutoff) for (const t of symsOf[cik] || []) shares[t] = [b.v, b.end];
   fs.writeFileSync('shares.json', JSON.stringify({ date: new Date().toISOString().slice(0, 10), shares }));
   console.log('tickers written:', Object.keys(shares).length);
 })().catch(e => { console.error(e); process.exit(1); });
