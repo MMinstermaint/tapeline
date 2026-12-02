@@ -262,6 +262,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <button id="setBtn" class="mainOnly">Settings</button>
   <a id="logoutBtn" href="/logout" hidden style="color:var(--mute);font-size:13px">Log out</a>
 </header>
+<div id="demoBar" class="wrap" hidden style="padding-block:8px;background:color-mix(in srgb,var(--sig) 18%,transparent);color:var(--ink);font-size:14px;flex:none"><b>Demo mode:</b> these are made-up stocks, not real ones. <a href="#" id="demoSet" style="color:inherit">Add your Alpaca keys in Settings</a> to see the real market.</div>
 <div id="banner" class="wrap" hidden style="padding-block:8px;background:color-mix(in srgb,var(--down) 15%,transparent);color:var(--ink);font-size:14px;flex:none"></div>
 <div id="dock"></div>
 <div class="foot wrap"><span>Drag a panel's tab to move it, or onto another panel's edge to dock it. The <b>⧉</b> button on a panel pops it out into its own window for another monitor.</span><span class="grow"></span><span id="ver"></span></div>
@@ -933,8 +934,8 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/stream');
   ws.onopen=()=>{retry=0;$('dot').style.background='';syncSubs(true)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.status!=null){$('feedName').title=m.status;const bad=/^Could not/.test(m.status),busy=/^Connecting/.test(m.feed||'');$('banner').hidden=!(bad||busy);$('banner').style.background=bad?'color-mix(in srgb,var(--down) 15%,transparent)':'var(--panel2)';if(bad||busy)$('banner').textContent=(busy&&!bad?'Connecting to Alpaca: ':'')+m.status}
-    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
-    else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);
+    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
+    else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);
       if(m.chartRows)Object.assign(rowCache,m.chartRows);
       if(m.bars)for(const sym in m.bars)mergeBars(sym,m.bars[sym]);
       if(!paused)renderAll()}
@@ -977,6 +978,7 @@ $('setBtn').onclick=async()=>{
   syncKeyBox();$('setDlg').showModal();
 };
 $('sCancel').onclick=()=>$('setDlg').close();
+$('demoSet').onclick=e=>{e.preventDefault();$('setBtn').click()};
 $('sCheck').onclick=async()=>{
   $('sCheck').disabled=true;$('sVer').textContent='Checking...';
   try{const r=await fetch('/api/update/check',{method:'POST',headers:{'X-Tapeline':'1'}});const j=await r.json();
