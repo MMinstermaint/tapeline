@@ -216,12 +216,13 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
       for (const m of arr) {
         if (m.T === 'success' && m.msg === 'connected') ws.send(JSON.stringify({ action: 'auth', key: cfg.key, secret: cfg.secret }));
         else if (m.T === 'success' && m.msg === 'authenticated') {
+          if (ws.wasDown || attempt > 0) { if (ctl.onReconnect) try { ctl.onReconnect(); } catch {} }
           attempt = 0;
           // large symbol lists are sent in pieces
           const lists = Object.entries(subscribe);
           for (const [k, v] of lists) for (const part of chunk(v, 1000)) ws.send(JSON.stringify({ action: 'subscribe', [k]: part }));
           log(`Streaming ${url.split('/').pop()}`);
-        } else if (m.T === 'error') log(`Alpaca stream error ${m.code}: ${m.msg}`);
+        } else if (m.T === 'error') log(m.code === 406 ? 'Could not stream prices: Alpaca allows one live connection per account. Close Tapeline on your other device (PC app or web version), it will reconnect by itself.' : `Alpaca stream error ${m.code}: ${m.msg}`);
         else onMsg(m);
       }
     });

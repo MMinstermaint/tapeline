@@ -181,12 +181,16 @@ const addDays=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().
 /* ---------- storage: inside Tapeline the journal lives in your Tapeline folder; elsewhere in this browser ---------- */
 const S={mode:'local',fills:[],meta:{},days:{},lastSync:'',hasAlpaca:false,paper:false,tz:LS.get('tlj-tz','Europe/London')};
 const hdr={'X-Tapeline':'1','Content-Type':'application/json'};
-async function api(path,opt={}){const r=await fetch(path,{...opt,headers:hdr});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('Error '+r.status));return j}
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:hdr});const j=await r.json().catch(()=>({}));
+  // web version: the login has expired, so go to the login page (it brings you back to the scanner)
+  if(r.status===401&&S.mode==='app'){toast('Your login has expired. Taking you to the login page…',4000);setTimeout(()=>location.href='/login',1500)}
+  if(!r.ok){const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}return j}
 async function load(){
   try{
     const j=await api('/api/journal');
     Object.assign(S,{mode:'app',fills:j.fills||[],meta:j.trades||{},days:j.days||{},lastSync:j.lastSync||'',hasAlpaca:j.hasAlpaca,paper:j.paper});
   }catch(e){
+    if(e.status===401){location.href='/login';await new Promise(()=>{})}
     const d=LS.get('tlj-data',{});S.mode='local';S.fills=d.fills||[];S.meta=d.trades||{};S.days=d.days||{};
   }
 }
