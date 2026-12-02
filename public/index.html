@@ -263,6 +263,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <button id="setBtn" class="mainOnly">Settings</button>
   <a id="logoutBtn" href="/logout" hidden style="color:var(--mute);font-size:13px">Log out</a>
 </header>
+<div id="demoBar" class="wrap" hidden style="padding-block:8px;background:color-mix(in srgb,var(--sig) 18%,transparent);color:var(--ink);font-size:14px;flex:none"><b>Demo mode:</b> these are made-up stocks, not real ones. <a href="#" id="demoSet" style="color:inherit">Add your Alpaca keys in Settings</a> to see the real market.</div>
 <div id="banner" class="wrap" hidden style="padding-block:8px;background:color-mix(in srgb,var(--down) 15%,transparent);color:var(--ink);font-size:14px;flex:none"></div>
 <div id="dock"></div>
 <div class="foot wrap"><span>Drag a panel's tab to move it, or onto another panel's edge to dock it. The <b>⧉</b> button on a panel pops it out into its own window for another monitor.</span><span class="grow"></span><span id="ver"></span></div>
@@ -418,7 +419,7 @@ const COLS={
  news:['News','n',s=>flame(s.news)],
  pil:['Pillars','n hide-s',s=>{const n=pScore(s);return`<span class="pil" title="${n} of 5">${[0,1,2,3,4].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`}]};
 const TABS=[
- {id:'mom',name:'Momentum alerts',cols:['time','sym','alert','price','chg','c5','vol','rv','float','news','pil'],rows:()=>alerts.map(a=>({a,s:Object.assign(Object.create(bySym[a.sym]||{sym:a.sym,prev:a.price/(1+a.chg/100),float:a.float}),{price:a.price,vol:a.vol,c5:a.c5,rv:a.rv,news:a.news})})).filter(r=>pass(r.s)).slice(0,150)},
+ {id:'mom',name:'Momentum alerts',cols:['time','sym','alert','price','chg','c5','vol','rv','float','news','pil'],rows:()=>alerts.map(a=>({a,s:Object.assign(Object.create(bySym[a.sym]||{sym:a.sym,prev:a.price/(1+a.chg/100),float:a.float}),{price:a.price,vol:a.vol,c5:a.c5,rv:a.rv,news:a.news})})).filter(r=>pass(r.s)).slice(0,300)},
  {id:'gap',name:'Gappers',cols:['sym','price','gap','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(s=>gapPct(s)>=4&&pass(s)).sort((a,b)=>gapPct(b)-gapPct(a)).map(s=>({s}))},
  {id:'top',name:'Top gainers',cols:['sym','price','chg','c5','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>chg(b)-chg(a)).slice(0,40).map(s=>({s}))},
  {id:'rv',name:'Relative volume',cols:['sym','price','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>rvol(b)-rvol(a)).slice(0,40).map(s=>({s}))},
@@ -934,12 +935,13 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/stream');
   ws.onopen=()=>{retry=0;$('dot').style.background='';syncSubs(true)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.status!=null){$('feedName').title=m.status;const bad=/^Could not/.test(m.status),busy=/^Connecting/.test(m.feed||'');$('banner').hidden=!(bad||busy);$('banner').style.background=bad?'color-mix(in srgb,var(--down) 15%,transparent)':'var(--panel2)';if(bad||busy)$('banner').textContent=(busy&&!bad?'Connecting to Alpaca: ':'')+m.status}
-    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
-    else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);
+    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
+    else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);
       if(m.chartRows)Object.assign(rowCache,m.chartRows);
       if(m.bars)for(const sym in m.bars)mergeBars(sym,m.bars[sym]);
       if(!paused)renderAll()}
     else if(m.type==='alert')onAlert(m.a)
+    else if(m.type==='alerts'){alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});renderAll()}
     else if(m.type==='halt'){m.h.t=new Date(m.h.t);halts.unshift(m.h);if(halts.length>100)halts.pop()}
     else if(m.type==='reset'){location.reload()}
     else if(m.type==='live'){
@@ -980,6 +982,7 @@ $('setBtn').onclick=async()=>{
   syncKeyBox();$('setDlg').showModal();
 };
 $('sCancel').onclick=()=>$('setDlg').close();
+$('demoSet').onclick=e=>{e.preventDefault();$('setBtn').click()};
 $('sCheck').onclick=async()=>{
   $('sCheck').disabled=true;$('sVer').textContent='Checking...';
   try{const r=await fetch('/api/update/check',{method:'POST',headers:{'X-Tapeline':'1'}});const j=await r.json();

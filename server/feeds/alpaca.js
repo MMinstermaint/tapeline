@@ -108,18 +108,24 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     return new Date(Date.now() - 6 * 3600e3).toISOString();
   })();
   const backfilled = new Set();
+  const liveStart = Date.now(); // alerts before this are rebuilt from bars, after it they come live
   async function backfillToday(list) {
     await pmap(chunk(list, 100), 4, async part => {
-      const agg = {};
+      const agg = {}, mins = {};
       let token = '', pages = 0;
       do {
-        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=15Min&start=${sessionStart}&limit=10000&feed=${feed}${token ? '&page_token=' + token : ''}`);
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Min&start=${sessionStart}&limit=10000&feed=${feed}&sort=asc${token ? '&page_token=' + token : ''}`);
         for (const [sym, bars] of Object.entries(j.bars || {})) {
           const a = agg[sym] || (agg[sym] = { v: 0, h: -Infinity, l: Infinity });
-          for (const b of bars) { a.v += b.v; if (b.h > a.h) a.h = b.h; if (b.l < a.l) a.l = b.l; }
+          const m = mins[sym] || (mins[sym] = []);
+          for (const b of bars) { a.v += b.v; if (b.h > a.h) a.h = b.h; if (b.l < a.l) a.l = b.l; m.push({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }); }
         }
         token = j.next_page_token;
-      } while (token && ++pages < 20);
+      } while (token && ++pages < 40);
+      // momentum alerts from 04:00 New York, as if Tapeline had been running since then
+      let past = [];
+      for (const [sym, m] of Object.entries(mins)) past = past.concat(engine.pastAlerts(sym, m, liveStart));
+      engine.addPast(past);
       for (const sym of part) {
         backfilled.add(sym);
         const a = agg[sym], s = engine.S.get(sym);

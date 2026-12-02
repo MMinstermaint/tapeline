@@ -46,6 +46,7 @@ const NO_PRICE = new Set(['B', 'C', 'G', 'H', 'I', 'M', 'N', 'P', 'Q', 'R', 'U',
 // official open and close reports repeat volume that was already counted
 const NO_VOL = new Set(['M', 'Q', '9']);
 const RUN_WINDOW = 300; // seconds a running-up move has to happen in
+const MAX_ALERTS = 1500;
 
 class Engine extends EventEmitter {
   constructor(opts = {}) {
@@ -160,8 +161,56 @@ class Engine extends EventEmitter {
       chg: s.prev ? (s.price / s.prev - 1) * 100 : 0, c5: s.c5, vol: s.vol, rv: this.rvol(s), float: s.float, news: s.news };
     if (extra) Object.assign(a, extra);
     this.alerts.unshift(a);
-    if (this.alerts.length > 500) this.alerts.pop();
+    if (this.alerts.length > MAX_ALERTS) this.alerts.pop();
     this.emit('alert', a);
+  }
+
+  // Rebuild the HOD and running-up alerts a stock would have given earlier today, from its 1 minute bars
+  // (oldest first). Only bars that finished before `before` (ms) count, so nothing doubles up with live alerts.
+  pastAlerts(sym, bars, before) {
+    const s = this.S.get(sym);
+    if (!s || !s.prev || !bars.length) return [];
+    const out = [], step = this.opts.runStep, win = [];
+    let hod = null, vol = 0, runAt = null, runT = 0, lastHod = 0;
+    const mk = (t, type, price, extra) => {
+      const c5ref = win.length > 5 ? win[win.length - 6].close : win[0].open;
+      const a = { id: t + '-' + sym + '-' + type, t, type, sym, price, past: true,
+        chg: (price / s.prev - 1) * 100, c5: (price / c5ref - 1) * 100, vol,
+        rv: s.avg ? vol / (s.avg * expectedFrac(t)) : null, float: s.float,
+        news: s.news && s.news.t <= t ? s.news : null };
+      if (extra) Object.assign(a, extra);
+      out.push(a);
+    };
+    for (const b of bars) {
+      const t0 = b.time * 1000, t = t0 + 59e3; // the move happened some time in that minute
+      if (t >= before) break;
+      vol += b.volume; win.push(b); if (win.length > 6) win.shift();
+      const chg = (b.high / s.prev - 1) * 100;
+      if (hod == null) hod = b.high;
+      else if (b.high > hod) {
+        hod = b.high;
+        if (chg >= this.opts.hodMinChg && t - lastHod >= this.opts.throttleMs) { lastHod = t; mk(t, 'hod', b.high); }
+      }
+      if (step > 0) {
+        const low5 = Math.min(...win.slice(-5).map(x => x.low));
+        if (runAt && (b.low < runAt * (1 - step / 100) || t - runT > 30 * 60e3)) runAt = null;
+        if (b.high >= low5 * (1 + step / 100) && (!runAt || b.high >= runAt * (1 + step / 100))) {
+          runAt = b.high; runT = t;
+          mk(t, 'run', b.high, { gain: (b.high / low5 - 1) * 100 });
+        }
+      }
+    }
+    return out;
+  }
+
+  // Add rebuilt alerts to the list (newest first) without sounds or pop-ups
+  addPast(list) {
+    if (!list.length) return;
+    const have = new Set(this.alerts.map(a => a.id));
+    for (const a of list) if (!have.has(a.id)) this.alerts.push(a);
+    this.alerts.sort((x, y) => y.t - x.t);
+    if (this.alerts.length > MAX_ALERTS) this.alerts.length = MAX_ALERTS;
+    this.emit('alerts');
   }
 
   rvol(s) { return s.avg ? s.vol / (s.avg * expectedFrac(this.now)) : null; }
