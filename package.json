@@ -1,6 +1,6 @@
 {
   "name": "tapeline",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "private": true,
   "description": "Personal momentum stock scanner for small and mid caps",
   "main": "server/index.js",

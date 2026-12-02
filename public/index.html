@@ -225,6 +225,8 @@ body.phone h1{font-size:19px}
 .cmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);z-index:6;background:var(--panel);text-align:center;padding:20px}
 .cmsg[hidden]{display:none}
 .chint{font-size:11.5px;color:var(--mute);padding:2px 8px 4px;flex:none}
+.cdown{position:absolute;right:0;z-index:4;pointer-events:none;font:600 11px/16px "Roboto Mono",monospace;color:#fff;text-align:center;border-radius:0 0 3px 3px}
+.cdown[hidden]{display:none}
 .legend{position:absolute;left:6px;top:4px;z-index:4;pointer-events:none;font:12px/1.5 "Roboto Mono",monospace;color:var(--ink);background:color-mix(in srgb,var(--panel) 80%,transparent);padding:2px 6px;border-radius:4px;max-width:calc(100% - 80px)}
 .indMenu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;display:grid;gap:2px;min-width:190px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 .indMenu[hidden]{display:none}
@@ -640,6 +642,7 @@ class ChartView{
     this.vwS=line(IND_DEF.vwap[1],2);this.e9S=line(IND_DEF.e9[1],1);this.e20S=line(IND_DEF.e20[1],1);this.e200S=line(IND_DEF.e200[1],1);
     this.legend=el('legend');this.box.appendChild(this.legend);
     this.mEl=el('measure');this.box.appendChild(this.mEl);
+    this.cdEl=el('cdown');this.cdEl.hidden=true;this.box.appendChild(this.cdEl);
     c.subscribeCrosshairMove(p=>{this.hover=p&&p.time!=null?p.time:null;this.showLegend()});
     c.timeScale().subscribeVisibleLogicalRangeChange(()=>{this.keepAuto();this.drawMeasure()});
     this.ro=new ResizeObserver(()=>this.drawMeasure());this.ro.observe(this.box);
@@ -688,6 +691,22 @@ class ChartView{
     if(!this.auto||!this.chart)return;
     this.cS.priceScale().applyOptions({autoScale:true});
     if(this.mL)this.mL.priceScale().applyOptions({autoScale:true});
+  }
+  // time left until the current candle closes, shown under the live price on the price axis
+  tickCd(){
+    const el=this.cdEl,d=this.lastD;if(!el||!d||!d.c.length){if(el)el.hidden=true;return}
+    const T=TF(this.tf),last=d.c[d.c.length-1],now=simT/1000;let end;
+    if(T.s<86400){end=last.time-ukOff+T.s;if(end<=now)end+=Math.ceil((now-end+1)/T.s)*T.s}
+    else{const m=etMid(now),close=960*60;
+      if(T.k==='D')end=m+close;
+      else{const dow=new Date((m+etOff)*1000).getUTCDay();end=m+((5-dow+7)%7)*86400+close}
+      if(end<=now){el.hidden=true;return}}
+    const left=Math.max(0,Math.round(end-now)),h=Math.floor(left/3600),mn=Math.floor(left%3600/60),sc=left%60,p2=n=>String(n).padStart(2,'0');
+    const txt=left>=86400?`${Math.floor(left/86400)}d ${Math.floor(left%86400/3600)}h`:h?`${h}:${p2(mn)}:${p2(sc)}`:`${mn}:${p2(sc)}`;
+    const y=this.cS.priceToCoordinate(last.close),w=this.chart.priceScale('right').width();
+    if(y==null||!w||y<0||y>this.box.clientHeight){el.hidden=true;return}
+    el.hidden=false;el.textContent=txt;el.style.top=(y+9)+'px';el.style.width=w+'px';
+    el.style.background=last.close>=last.open?cssCol('--up'):cssCol('--down');
   }
   fit(){
     if(!this.chart||!this.lastD)return;
@@ -758,6 +777,7 @@ class ChartView{
   }
   dispose(){window.removeEventListener('mouseup',this.up,true);document.removeEventListener('click',this.docClick);if(this.ro)this.ro.disconnect();if(this.chart){this.chart.remove();this.chart=null}}
 }
+setInterval(()=>views.forEach(v=>v.kind==='chart'&&v.tickCd&&v.tickCd()),1000);
 window.addEventListener('keydown',e=>{if(e.key==='Escape')views.forEach(v=>v.kind==='chart'&&v.mStart&&v.clearMeasure());if(e.key==='Alt'&&document.querySelector('.cbox:hover'))e.preventDefault()});
 const reTheme=()=>views.forEach(v=>v.theme&&v.theme());
 try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',reTheme);new MutationObserver(reTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})}catch(e){}
