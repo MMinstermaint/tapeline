@@ -45,7 +45,7 @@ function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => 
 
   // ---------- SEC ----------
   async function secGet(url) {
-    const r = await fetch(url, { headers: { 'User-Agent': SEC_UA, 'Accept': 'application/json' } });
+    const r = await fetch(url, { headers: { 'User-Agent': SEC_UA, 'Accept': 'application/json' }, signal: AbortSignal.timeout(30000) });
     if (r.status === 404) return null;
     if (!r.ok) { const e = new Error('SEC ' + r.status); e.status = r.status; throw e; }
     return r.json();
@@ -104,7 +104,7 @@ function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => 
 
   // ---------- FMP ----------
   async function fmp(pathAndQuery, key) {
-    const r = await fetch(`https://financialmodelingprep.com/stable/${pathAndQuery}${pathAndQuery.includes('?') ? '&' : '?'}apikey=${encodeURIComponent(key)}`);
+    const r = await fetch(`https://financialmodelingprep.com/stable/${pathAndQuery}${pathAndQuery.includes('?') ? '&' : '?'}apikey=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(20000) });
     const text = await r.text();
     let j = null; try { j = JSON.parse(text); } catch {}
     if (!r.ok || (j && !Array.isArray(j) && (j['Error Message'] || j.error || j.message))) {
@@ -176,12 +176,19 @@ function startFloat(engine, getKey, dataDir, log = console.log, enabled = () => 
       // one direct SEC lookup per tick for an on-screen stock with no number yet
       const miss = engine.top(60).find(r => !fmpFloat(r.sym) && !sec.shares[r.sym] && !secTried.has(r.sym));
       if (miss) await secOne(miss.sym);
-      const key = getKey();
-      if (key) await fmpStep(key);
-      else fmpState.msg = '';
       apply();
     } catch (e) { log('Float: ' + e.message); }
     finally { busy = false; }
+  }, 2000);
+  // FMP on its own timer, so a slow, rejected or limited key can never hold up the SEC numbers
+  let fmpBusy = false;
+  setInterval(async () => {
+    if (fmpBusy || !enabled() || !engine.S.size) return;
+    const key = getKey();
+    if (!key) { fmpState.msg = ''; return; }
+    fmpBusy = true;
+    try { await fmpStep(key); apply(); } catch (e) { log('FMP float: ' + e.message); }
+    finally { fmpBusy = false; }
   }, 2000);
 
   return state;
