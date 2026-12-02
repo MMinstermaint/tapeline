@@ -47,7 +47,7 @@ Press **Journal** at the top of the scanner. It opens Tapeline Journal in a new 
 - **Trades**: every trade; click one for its 1 minute chart with your buys and sells marked, tags and notes.
 - **Calendar**: each day green or red, with a note for the day.
 - **Reports**: P&L by setup tag, symbol, time of day, weekday, entry price, time held, size, long or short.
-- **Import**: CSV files from other brokers, example trades, backup and restore.
+- **Import**: **TradeZero** trade exports (Portfolio > Trades > Excel/CSV in the TradeZero web portal; CSV or Excel, fees included, repeat imports skipped), CSV or Excel files from other brokers, example trades, backup and restore.
 
 Your journal is saved in `journal.json` in your Tapeline folder, next to `settings.json`.
 
