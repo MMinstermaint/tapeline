@@ -666,7 +666,7 @@ class ChartView{
       if(this.view!==key){this.fit();this.view=key}
       this.key=key;
     }else if(d.c.length){
-      const i=d.c.length-1;this.preS.update(d.pre[i]);this.postS.update(d.post[i]);this.cS.update(d.c[i]);this.vS.update(d.vol[i]);this.vwS.update(d.vw[i]);this.e9S.update(d.e9[i]);this.e20S.update(d.e20[i]);this.e200S.update(d.e200[i]);
+      const i=d.c.length-1;if(d.pre[i]){this.preS.update(d.pre[i]);this.postS.update(d.post[i])}this.cS.update(d.c[i]);this.vS.update(d.vol[i]);this.vwS.update(d.vw[i]);this.e9S.update(d.e9[i]);this.e20S.update(d.e20[i]);this.e200S.update(d.e200[i]);
       if(this.mH){this.mH.update(d.mh[i]);this.mL.update(d.ml[i]);this.mSg.update(d.ms[i])}
       if(s&&this.hodL)this.hodL.applyOptions({price:s.hod});
       this.drawMeasure();
@@ -923,6 +923,12 @@ function connect(){
     else if(m.type==='alert')onAlert(m.a)
     else if(m.type==='halt'){m.h.t=new Date(m.h.t);halts.unshift(m.h);if(halts.length>100)halts.pop()}
     else if(m.type==='reset'){location.reload()}
+    else if(m.type==='live'){
+      // fast chart updates, 4 times a second
+      for(const sym in m.bars)mergeBars(sym,m.bars[sym]);
+      for(const sym in m.rows){rowCache[sym]=m.rows[sym];if(bySym[sym])Object.assign(bySym[sym],m.rows[sym])}
+      if(!paused)views.forEach(v=>{if(v.kind==='chart'&&m.bars[v.sym()])v.update()})}
+    else if(m.type==='refreshCharts'){for(const k in histBars)delete histBars[k];for(const k in histAsked)delete histAsked[k];syncSubs(true)}
     else if(m.type==='hist'){histBars[m.sym+'|'+m.tf]={at:m.at,bars:m.bars};views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym&&TF(v.tf).h===m.tf){v.key='';v.update()}})}
     else if(m.type==='bars'){chartBars[m.sym]=m.bars;if(m.row)rowCache[m.sym]=m.row;views.forEach(v=>{if(v.kind==='chart'&&v.sym()===m.sym){v.key='';v.update()}else if(v.kind==='details')v.update()})}};
   ws.onclose=()=>{$('dot').style.background='var(--down)';$('feedName').textContent='Disconnected, retrying...';subs=new Set();setTimeout(connect,Math.min(10000,1000*2**retry++))};

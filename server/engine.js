@@ -62,7 +62,7 @@ class Engine extends EventEmitter {
     let s = this.S.get(sym);
     if (!s) {
       s = { sym, prev: null, open: null, price: null, hod: null, lod: null, vol: 0, avg: null, float: null,
-            news: null, halted: false, bars: [], c5: 0, lastAlert: 0, runAt: null, runT: 0 };
+            news: null, halted: false, bars: [], c5: 0, lastAlert: 0, runAt: null, runT: 0, ver: 0 };
       this.S.set(sym, s);
     }
     for (const k of Object.keys(ref)) if (ref[k] != null) s[k] = ref[k];
@@ -77,7 +77,7 @@ class Engine extends EventEmitter {
     if (cond && cond.length) {
       if (cond.some(c => NO_VOL.has(c))) size = 0;
       if (cond.some(c => NO_PRICE.has(c))) {
-        s.vol += size;
+        s.vol += size; s.ver = (s.ver || 0) + 1;
         const b = s.bars[s.bars.length - 1];
         if (b && b.time === Math.floor(ts / 1000 / BAR_SEC) * BAR_SEC) b.volume += size;
         return;
@@ -85,6 +85,7 @@ class Engine extends EventEmitter {
     }
     if (ts > this.now) this.now = ts;
     const prevHod = s.hod;
+    s.ver = (s.ver || 0) + 1;
     s.price = price;
     s.vol += size;
     if (s.lod == null || price < s.lod) s.lod = price;

@@ -216,6 +216,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
       for (const m of arr) {
         if (m.T === 'success' && m.msg === 'connected') ws.send(JSON.stringify({ action: 'auth', key: cfg.key, secret: cfg.secret }));
         else if (m.T === 'success' && m.msg === 'authenticated') {
+          if (ws.wasDown || attempt > 0) { if (ctl.onReconnect) try { ctl.onReconnect(); } catch {} }
           attempt = 0;
           // large symbol lists are sent in pieces
           const lists = Object.entries(subscribe);

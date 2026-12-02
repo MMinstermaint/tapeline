@@ -83,7 +83,10 @@ async function startFeed() {
   for (const ws of wss.clients) send(ws, { type: 'reset' });
   if (settings.feed === 'alpaca' && settings.alpacaKey && settings.alpacaSecret) {
     feed = { name: 'Connecting to Alpaca...', clock: () => Date.now(), stop() { ctl.stopped = true; } };
-    const ctl = { stopped: false, sockets: [] };
+    const ctl = { stopped: false, sockets: [], onReconnect: () => {
+      histCache.clear(); tfCache.clear();
+      for (const ws of wss.clients) send(ws, { type: 'refreshCharts' });
+    } };
     try {
       const f = await startAlpaca(engine, { cacheDir: dataDir, key: settings.alpacaKey, secret: settings.alpacaSecret, feed: settings.alpacaFeed,
         paper: settings.paper, minPrice: settings.minPrice, maxPrice: settings.maxPrice }, log, ctl);
@@ -203,7 +206,10 @@ async function chartBars(sym) {
   }
   const first = live.length ? live[0].time : Infinity;
   const firstMin = Math.floor(first / 60) * 60;
-  return h.bars.filter(b => b.time < firstMin).concat(live);
+  const liveMins = new Set(live.map(b => Math.floor(b.time / 60) * 60));
+  const settled = Math.floor(Date.now() / 60000) * 60 - 60; // only fill minutes that have finished
+  const fill = h.bars.filter(b => b.time < firstMin || (!liveMins.has(b.time) && b.time < settled));
+  return fill.concat(live).sort((a, b) => a.time - b.time);
 }
 const HIST_TF = { '15Min': 900, '1Hour': 3600, '4Hour': 14400, '1Day': 86400, '1Week': 604800 };
 const tfCache = new Map();
@@ -255,6 +261,23 @@ setInterval(() => {
     send(ws, msg);
   }
 }, 1000);
+
+// fast lane for charts: every 250ms, send the latest candles of chart symbols that changed
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.charts.size) continue;
+    const seen = ws.seen || (ws.seen = new Map());
+    let bars = null, rows = null;
+    for (const sym of ws.charts) {
+      const s = engine.S.get(sym);
+      if (!s || !s.ver || seen.get(sym) === s.ver) continue;
+      seen.set(sym, s.ver);
+      (bars = bars || {})[sym] = s.bars.slice(-2);
+      (rows = rows || {})[sym] = engine.row(s);
+    }
+    if (bars) send(ws, { type: 'live', bars, rows });
+  }
+}, 250);
 
 // new trading day: reset at 04:00 New York time when on live data
 let lastReset = '';
