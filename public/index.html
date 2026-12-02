@@ -418,7 +418,7 @@ const COLS={
  news:['News','n',s=>flame(s.news)],
  pil:['Pillars','n hide-s',s=>{const n=pScore(s);return`<span class="pil" title="${n} of 5">${[0,1,2,3,4].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`}]};
 const TABS=[
- {id:'mom',name:'Momentum alerts',cols:['time','sym','alert','price','chg','c5','vol','rv','float','news','pil'],rows:()=>alerts.map(a=>({a,s:Object.assign(Object.create(bySym[a.sym]||{sym:a.sym,prev:a.price/(1+a.chg/100),float:a.float}),{price:a.price,vol:a.vol,c5:a.c5,rv:a.rv,news:a.news})})).filter(r=>pass(r.s)).slice(0,150)},
+ {id:'mom',name:'Momentum alerts',cols:['time','sym','alert','price','chg','c5','vol','rv','float','news','pil'],rows:()=>alerts.map(a=>({a,s:Object.assign(Object.create(bySym[a.sym]||{sym:a.sym,prev:a.price/(1+a.chg/100),float:a.float}),{price:a.price,vol:a.vol,c5:a.c5,rv:a.rv,news:a.news})})).filter(r=>pass(r.s)).slice(0,300)},
  {id:'gap',name:'Gappers',cols:['sym','price','gap','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(s=>gapPct(s)>=4&&pass(s)).sort((a,b)=>gapPct(b)-gapPct(a)).map(s=>({s}))},
  {id:'top',name:'Top gainers',cols:['sym','price','chg','c5','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>chg(b)-chg(a)).slice(0,40).map(s=>({s}))},
  {id:'rv',name:'Relative volume',cols:['sym','price','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>rvol(b)-rvol(a)).slice(0,40).map(s=>({s}))},
@@ -940,6 +940,7 @@ function connect(){
       if(m.bars)for(const sym in m.bars)mergeBars(sym,m.bars[sym]);
       if(!paused)renderAll()}
     else if(m.type==='alert')onAlert(m.a)
+    else if(m.type==='alerts'){alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});renderAll()}
     else if(m.type==='halt'){m.h.t=new Date(m.h.t);halts.unshift(m.h);if(halts.length>100)halts.pop()}
     else if(m.type==='reset'){location.reload()}
     else if(m.type==='live'){

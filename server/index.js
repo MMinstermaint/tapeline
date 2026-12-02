@@ -221,7 +221,7 @@ wss.on('error', () => {}); // listen errors are handled on the http server below
 const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 wss.on('connection', ws => {
   ws.charts = new Set();
-  send(ws, { type: 'hello', cloud: CLOUD, version: VERSION, update: updateInfo(), feed: feed.name, status, now: feed.clock(), alerts: engine.alerts.slice(0, 300), halts: engine.halts.slice(0, 100), rows: engine.top() });
+  send(ws, { type: 'hello', cloud: CLOUD, version: VERSION, update: updateInfo(), feed: feed.name, status, now: feed.clock(), alerts: engine.alerts.slice(0, 600), halts: engine.halts.slice(0, 100), rows: engine.top() });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     // charts: the symbols this screen has charts open for (sent whenever that changes)
@@ -292,6 +292,7 @@ function demoHistory(sym, tf) {
   return out.reverse();
 }
 engine.on('alert', a => { for (const ws of wss.clients) send(ws, { type: 'alert', a }); });
+engine.on('alerts', () => { const alerts = engine.alerts.slice(0, 600); for (const ws of wss.clients) send(ws, { type: 'alerts', alerts }); });
 engine.on('halt', h => { for (const ws of wss.clients) send(ws, { type: 'halt', h }); });
 
 // every second: refreshed rows plus the latest candles of whatever chart each screen has open
