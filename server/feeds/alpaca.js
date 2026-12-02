@@ -61,10 +61,12 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     await pmap(chunk(list, 400), 6, async part => {
       const snap = await get(`${DATA}/v2/stocks/snapshots?symbols=${part.join(',')}&feed=${feed}`);
       for (const [sym, x] of Object.entries(snap)) {
-        const prev = x.prevDailyBar && x.prevDailyBar.c;
+        const isToday = x.dailyBar && x.dailyBar.t && x.dailyBar.t.slice(0, 10) === today;
+        // before today's session has a daily bar (premarket), the latest daily bar IS the previous close;
+        // using prevDailyBar then would compare against two sessions ago
+        const prev = isToday ? (x.prevDailyBar && x.prevDailyBar.c) : (x.dailyBar && x.dailyBar.c);
         const price = (x.latestTrade && x.latestTrade.p) || (x.dailyBar && x.dailyBar.c);
         if (!prev || !price) continue;
-        const isToday = x.dailyBar && x.dailyBar.t && x.dailyBar.t.slice(0, 10) === today;
         const ref = { prev, price };
         if (isToday) Object.assign(ref, { vol: x.dailyBar.v, hod: x.dailyBar.h, lod: x.dailyBar.l, open: x.dailyBar.o });
         if (!engine.S.has(sym) && (price < cfg.minPrice || price > cfg.maxPrice)) continue;
@@ -74,6 +76,24 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     });
   }
   await loadSnapshots(syms);
+  // Snapshots are not adjusted for splits. After a reverse split (say 1-for-18) the old close makes the
+  // stock look up ~1700%, so for anything with a split-sized move, take the previous close from split-adjusted bars.
+  try {
+    const odd = universe.filter(sym => { const s = engine.S.get(sym); const r = s && s.price / s.prev; return r > 2.5 || r < 0.45; });
+    if (odd.length) {
+      const start = new Date(Date.now() - 12 * 864e5).toISOString().slice(0, 10);
+      let fixed = 0;
+      for (const part of chunk(odd, 200)) {
+        const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Day&start=${start}&limit=10000&adjustment=split&feed=${feed}`);
+        for (const [sym, bars] of Object.entries(j.bars || {})) {
+          const before = bars.filter(b => b.t.slice(0, 10) < today);
+          const s = engine.S.get(sym), adj = before.length && before[before.length - 1].c;
+          if (s && adj && Math.abs(adj / s.prev - 1) > 0.02) { log(`${sym}: previous close corrected for a split, ${s.prev} -> ${adj}`); s.prev = adj; fixed++; }
+        }
+      }
+      if (fixed) log(`Corrected the previous close of ${fixed} stocks for splits.`);
+    }
+  } catch (e) { if (e.message === 'stopped') throw e; log('Could not check for splits: ' + e.message); }
   // the scanner shows stocks from here on; everything below fills in while prices stream
 
   // 3. Average daily volume over the last ~20 sessions (cached for the day)
