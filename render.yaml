@@ -1,0 +1,25 @@
+# Private web version of Tapeline on Render (render.com).
+# One click: https://render.com/deploy?repo=https://github.com/MMinstermaint/tapeline
+services:
+  - type: web
+    name: tapeline
+    runtime: node
+    region: virginia        # close to US exchanges and Alpaca
+    plan: starter           # stays on all day (the free plan sleeps)
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: TAPELINE_CLOUD
+        value: "1"
+      - key: TAPELINE_PASSWORD   # you choose this on the deploy page
+        sync: false
+      - key: DATA_DIR            # settings and keys live on the private disk
+        value: /var/data
+      - key: NODE_VERSION
+        value: "22"
+    disk:
+      name: tapeline-data
+      mountPath: /var/data
+      sizeGB: 1

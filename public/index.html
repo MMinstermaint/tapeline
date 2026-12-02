@@ -174,6 +174,23 @@ td.txt{white-space:normal;text-align:left;min-width:200px;line-height:1.35}
 .pv.lc{box-shadow:inset 0 2px 0 var(--lc)}
 #pal{position:fixed;z-index:3000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;box-shadow:0 6px 20px rgba(0,0,0,.3);display:grid;gap:4px;min-width:200px}
 #pal[hidden]{display:none}
+/* phone layout */
+body.phone header{gap:6px 10px;padding-block:6px}
+body.phone .tl,body.phone .clocks,body.phone #addChart,body.phone .menuWrap:has(#panelBtn),body.phone #updBtn,body.phone .foot,body.phone #pauseBtn{display:none!important}
+body.phone header button{min-height:32px;padding:4px 9px;font-size:13px}
+body.phone h1{font-size:19px}
+#dock.phone{display:flex;flex-direction:column;padding:0}
+#dock.phone>.pv{flex:1;min-height:0;border-top:1px solid var(--line)}
+#dock.phone>.pv[hidden]{display:none}
+#dock.phone .filters label{display:none}
+#dock.phone .filters{padding:6px 8px}
+#dock.phone .tabs{padding:6px 8px 4px;gap:3px}
+#dock.phone .tabs button{padding:3px 7px;font-size:12.5px}
+#dock.phone td,#dock.phone th{padding:7px 6px}
+#dock.phone .chint{display:none}
+.pnav{flex:none;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:var(--panel2);padding-bottom:env(safe-area-inset-bottom,0px)}
+.pnav button{border:0;border-radius:0;background:transparent;min-height:52px;font-size:13px;color:var(--mute)}
+.pnav button[aria-pressed=true]{color:var(--ink);background:var(--panel);box-shadow:inset 0 3px 0 var(--sig)}
 #toasts{position:fixed;right:14px;top:70px;z-index:2500;display:grid;gap:8px;width:min(340px,calc(100vw - 28px));pointer-events:none}
 .toast{pointer-events:auto;display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;align-items:center;padding:10px 12px;border-radius:9px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--tc,var(--sig));box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;animation:tin .18s ease-out}
 .toast:hover{background:var(--panel2)}
@@ -243,6 +260,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <button id="pauseBtn" aria-pressed="false">Pause</button>
   <button id="updBtn" hidden class="upd mainOnly">Update</button>
   <button id="setBtn" class="mainOnly">Settings</button>
+  <a id="logoutBtn" href="/logout" hidden style="color:var(--mute);font-size:13px">Log out</a>
 </header>
 <div id="banner" class="wrap" hidden style="padding-block:8px;background:color-mix(in srgb,var(--down) 15%,transparent);color:var(--ink);font-size:14px;flex:none"></div>
 <div id="dock"></div>
@@ -915,7 +933,7 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/stream');
   ws.onopen=()=>{retry=0;$('dot').style.background='';syncSubs(true)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.status!=null){$('feedName').title=m.status;const bad=/^Could not/.test(m.status),busy=/^Connecting/.test(m.feed||'');$('banner').hidden=!(bad||busy);$('banner').style.background=bad?'color-mix(in srgb,var(--down) 15%,transparent)':'var(--panel2)';if(bad||busy)$('banner').textContent=(busy&&!bad?'Connecting to Alpaca: ':'')+m.status}
-    if(m.type==='hello'){if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
+    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
     else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;simT=m.now;setRows(m.rows);
       if(m.chartRows)Object.assign(rowCache,m.chartRows);
       if(m.bars)for(const sym in m.bars)mergeBars(sym,m.bars[sym]);
@@ -976,7 +994,25 @@ $('setForm').onsubmit=async e=>{
   $('sSave').disabled=false;$('sSave').textContent='Save and connect';
 };
 
-clocks();startDock();renderAll();connect();
+const isPhone=matchMedia('(max-width: 760px)').matches;
+let showPane=()=>{};
+function startPhone(){
+  document.body.classList.add('phone');
+  const box=$('dock');box.classList.add('phone');
+  const panes={};
+  for(const [k,params] of [['scanner',{tab:LS.get('tl-ptab','top')}],['chart',{color:'red',tf:60}],['details',{}],['news',{}],['halts',{}]]){
+    const v=new KINDS[k][0]();v.color='red';views.set('ph-'+k,v);box.appendChild(v.el);v.init(params,null);panes[k]=v;
+  }
+  const nav=el('pnav',[['scanner','Scanner'],['chart','Chart'],['details','Details'],['news','News'],['halts','Halts']].map(([k,n])=>`<button data-pane="${k}">${n}</button>`).join(''));
+  box.after(nav);
+  showPane=k=>{if(!panes[k])k='scanner';for(const [n,v] of Object.entries(panes))v.el.hidden=n!==k;nav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pane===k));panes[k].update();LS.set('tl-pane',k)};
+  nav.onclick=e=>{const b=e.target.closest('[data-pane]');if(b)showPane(b.dataset.pane)};
+  showPane(LS.get('tl-pane','scanner'));
+  syncSubs();
+}
+// on the phone, tapping a stock opens its chart
+document.addEventListener('click',e=>{if(document.body.classList.contains('phone')&&e.target.closest('#dock.phone tr[data-s]'))setTimeout(()=>showPane('chart'),0)});
+clocks();if(isPhone&&isMain)startPhone();else startDock();renderAll();connect();
 setInterval(clocks,15000);
 }
 </script>

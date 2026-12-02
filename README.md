@@ -64,3 +64,9 @@ Best time to start it: before 9:00 AM UK time, to catch premarket gappers. The U
 - `server/feeds/alpaca.js`: live Alpaca feed
 - `server/float.js`: float lookups, cached in `data/floats.json`
 - `public/index.html`: the scanner screen
+
+## Private web version (phone access without the PC)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/MMinstermaint/tapeline)
+
+Click the button, pick a long password when asked for `TAPELINE_PASSWORD`, and wait for it to go live. Open the web address Render gives you, log in, and put your Alpaca keys in Settings there. Alpaca allows one live connection per account, so close Tapeline.exe on the PC while the web version is running.

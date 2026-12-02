@@ -222,7 +222,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
           const lists = Object.entries(subscribe);
           for (const [k, v] of lists) for (const part of chunk(v, 1000)) ws.send(JSON.stringify({ action: 'subscribe', [k]: part }));
           log(`Streaming ${url.split('/').pop()}`);
-        } else if (m.T === 'error') log(`Alpaca stream error ${m.code}: ${m.msg}`);
+        } else if (m.T === 'error') log(m.code === 406 ? 'Could not stream prices: Alpaca allows one live connection per account. Close Tapeline on your other device (PC app or web version), it will reconnect by itself.' : `Alpaca stream error ${m.code}: ${m.msg}`);
         else onMsg(m);
       }
     });

@@ -26,7 +26,9 @@ try {
 let isSea = false;
 try { isSea = require('node:sea').isSea(); } catch {}
 const root = path.join(__dirname, '..');
-const dataDir = isSea ? path.join(require('os').homedir(), 'Tapeline') : path.join(root, 'data');
+const dataDir = process.env.DATA_DIR || (isSea ? path.join(require('os').homedir(), 'Tapeline') : path.join(root, 'data'));
+// cloud mode: Tapeline on a web server, behind a password (TAPELINE_PASSWORD)
+const CLOUD = !!process.env.TAPELINE_CLOUD;
 fs.mkdirSync(dataDir, { recursive: true });
 const settingsFile = path.join(dataDir, 'settings.json');
 
@@ -58,6 +60,7 @@ function fatal(e) {
   const msg = (e && e.stack) || String(e);
   try { fs.appendFileSync(logFile, new Date().toISOString() + ' CRASH ' + msg + '\n'); } catch {}
   console.log('\n  Tapeline hit an error and stopped:\n\n  ' + msg.split('\n').slice(0, 6).join('\n  ') + '\n\n  This is saved in ' + logFile + '\n  Press Enter to close this window.');
+  if (process.env.TAPELINE_CLOUD || !process.stdin.isTTY) process.exit(1);
   try { process.stdin.resume(); process.stdin.once('data', () => process.exit(1)); } catch { process.exit(1); }
 }
 process.on('uncaughtException', fatal);
@@ -116,6 +119,16 @@ const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'applic
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
+  if (CLOUD) {
+    if (p === '/healthz') return json(res, 200, { ok: true });
+    if (p === '/login') return handleLogin(req, res);
+    if (p === '/logout') { res.writeHead(302, { 'Set-Cookie': 'tls=; Path=/; Max-Age=0', Location: '/login' }); return res.end(); }
+    if (!authed(req)) {
+      if (p.startsWith('/api/')) return json(res, 401, { error: 'Please log in again' });
+      res.writeHead(302, { Location: '/login' }); return res.end();
+    }
+    if (p === '/api/update' || p === '/api/update/check') return json(res, 400, { error: 'The web version updates itself automatically.' });
+  }
   if (p === '/api/settings') {
     // custom header blocks other websites from changing settings through your browser
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
@@ -168,12 +181,47 @@ const server = http.createServer(async (req, res) => {
 });
 
 // --- websocket to the screen ---
-const wss = new WebSocketServer({ server, path: '/stream' });
+const wss = new WebSocketServer({ server, path: '/stream', verifyClient: info => !CLOUD || authed(info.req) });
+
+// --- password login for the web version ---
+const crypto = require('crypto');
+const PASSWORD = process.env.TAPELINE_PASSWORD || '';
+const secretFile = path.join(dataDir, 'session.key');
+let SECRET; try { SECRET = fs.readFileSync(secretFile, 'utf8').trim(); } catch {}
+if (!SECRET) { SECRET = crypto.randomBytes(32).toString('hex'); try { fs.writeFileSync(secretFile, SECRET); } catch {} }
+const sign = v => crypto.createHmac('sha256', SECRET + PASSWORD).update(v).digest('hex');
+function authed(req) {
+  const m = /(?:^|;\s*)tls=([0-9]+)\.([a-f0-9]{64})/.exec(req.headers.cookie || '');
+  if (!m || !PASSWORD) return false;
+  const exp = +m[1];
+  return exp > Date.now() && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign(m[1])));
+}
+const tries = new Map(); // ip -> [count, first try time]
+const loginPage = msg => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tapeline login</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#121416;color:#e9e7e2;font:16px system-ui,sans-serif}form{display:grid;gap:12px;width:min(340px,calc(100vw - 32px))}h1{margin:0 0 6px;font-size:28px}h1 b{color:#ff7a2f}input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #2c3136;background:#1a1d20;color:inherit}button{background:#ff7a2f;border-color:#ff7a2f;color:#fff;font-weight:700}p{margin:0;color:#ef5b61;min-height:1.2em}</style>
+<form method="post" action="/login"><h1>Tape<b>line</b></h1><input type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required><button>Log in</button><p>${msg || ''}</p></form>`;
+async function handleLogin(req, res) {
+  const html = (code, msg) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(loginPage(msg)); };
+  if (!PASSWORD) return html(500, 'No password set on the server yet (TAPELINE_PASSWORD).');
+  if (req.method !== 'POST') return html(200);
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
+  const t = tries.get(ip) || [0, Date.now()];
+  if (Date.now() - t[1] > 15 * 60e3) { t[0] = 0; t[1] = Date.now(); }
+  if (t[0] >= 8) return html(429, 'Too many tries. Wait 15 minutes.');
+  const body = new URLSearchParams(await readBody(req));
+  const given = Buffer.from(sign(body.get('password') || '')), want = Buffer.from(sign(PASSWORD));
+  if (!crypto.timingSafeEqual(given, want)) { t[0]++; tries.set(ip, t); await new Promise(r => setTimeout(r, 800)); return html(401, 'Wrong password.'); }
+  tries.delete(ip);
+  const exp = String(Date.now() + 30 * 864e5);
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.writeHead(302, { 'Set-Cookie': `tls=${exp}.${sign(exp)}; Path=/; Max-Age=${30 * 86400}; HttpOnly; SameSite=Lax${secure}`, Location: '/' });
+  res.end();
+}
 wss.on('error', () => {}); // listen errors are handled on the http server below
 const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 wss.on('connection', ws => {
   ws.charts = new Set();
-  send(ws, { type: 'hello', version: VERSION, update: updateInfo(), feed: feed.name, status, now: feed.clock(), alerts: engine.alerts.slice(0, 300), halts: engine.halts.slice(0, 100), rows: engine.top() });
+  send(ws, { type: 'hello', cloud: CLOUD, version: VERSION, update: updateInfo(), feed: feed.name, status, now: feed.clock(), alerts: engine.alerts.slice(0, 300), halts: engine.halts.slice(0, 100), rows: engine.top() });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     // charts: the symbols this screen has charts open for (sent whenever that changes)
@@ -287,7 +335,7 @@ setInterval(() => {
   if (time.startsWith('04:00') && lastReset !== date) { lastReset = date; engine.resetDay(); log('New trading day: scanner reset.'); }
 }, 30000);
 
-const updater = startUpdater({ version: VERSION, repo: UPDATE_REPO, isSea, log });
+const updater = CLOUD ? { state: {}, check: async () => {}, install: async () => { throw new Error('The web version updates itself automatically.'); } } : startUpdater({ version: VERSION, repo: UPDATE_REPO, isSea, log });
 const updateInfo = () => { const u = updater.state; return u.latest ? { latest: u.latest, notes: u.notes, canSelf: u.canSelfUpdate, busy: u.busy, error: u.error, page: UPDATE_REPO ? `https://github.com/${UPDATE_REPO}/releases/latest` : '' } : null; };
 const floatState = startFloat(engine, () => settings.feed === 'alpaca' ? settings.fmpKey : '', dataDir, log);
 
@@ -304,12 +352,12 @@ server.on('error', e => {
   else fatal(e);
 });
 function openBrowser(force) {
-  if (env.NO_BROWSER || (env.TAPELINE_RESTART && !force)) return;
+  if (CLOUD || env.NO_BROWSER || (env.TAPELINE_RESTART && !force)) return;
   const url = `http://localhost:${PORT}`;
   const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
   exec(cmd, () => {});
 }
-server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, CLOUD ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`\n  Tapeline v${VERSION} is running at http://localhost:${PORT}\n  Keep this window open while you use it. Close it to stop the scanner.\n`);
   startFeed();
   openBrowser();
