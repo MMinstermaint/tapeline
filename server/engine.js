@@ -145,14 +145,20 @@ class Engine extends EventEmitter {
     this.alert(s, halted ? 'halt' : 'res', true);
   }
 
-  newsItem(symbols, headline, ts, source) {
+  newsItem(symbols, headline, ts, source, url) {
     const c = classify(headline);
+    if (url && !/^https?:\/\//i.test(url)) url = '';
     for (const sym of symbols) {
       const s = this.S.get(sym);
       if (!s) continue;
-      s.news = { cat: c.cat, bad: c.bad, text: headline, t: ts, source: source || '' };
+      const n = { cat: c.cat, bad: c.bad, text: headline, t: ts, source: source || '', url: url || '' };
+      // today's headlines for the stock details panel, newest first, without repeats
+      const list = s.newsList || (s.newsList = []);
+      if (!list.some(x => x.text === headline)) { list.push(n); list.sort((a, b) => b.t - a.t); if (list.length > 10) list.length = 10; }
+      if (!s.news || ts >= s.news.t) s.news = n;
     }
   }
+
 
   alert(s, type, force, extra) {
     if (!force && this.now - s.lastAlert < this.opts.throttleMs) return;
@@ -238,7 +244,7 @@ class Engine extends EventEmitter {
   resetDay() {
     for (const s of this.S.values()) {
       if (s.price) s.prev = s.price;
-      Object.assign(s, { open: null, hod: null, lod: null, vol: 0, bars: [], c5: 0, news: null, halted: false });
+      Object.assign(s, { open: null, hod: null, lod: null, vol: 0, bars: [], c5: 0, news: null, newsList: [], halted: false });
     }
     this.alerts.length = 0; this.halts.length = 0;
   }

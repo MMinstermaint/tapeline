@@ -160,6 +160,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 405, { error: 'method' });
   }
   if (p === '/api/ping') return json(res, 200, { ok: true, version: VERSION });
+  if (p === '/api/news') { const s = engine.S.get(String(url.searchParams.get('sym') || '').toUpperCase()); return json(res, 200, { news: s ? (s.newsList || []) : [] }); }
   if (p === '/api/update/check' && req.method === 'POST') {
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
     await updater.check();

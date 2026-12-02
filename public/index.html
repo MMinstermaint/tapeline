@@ -154,6 +154,16 @@ tr.flash{animation:fl 1.2s}
 .ok{color:var(--up);font-weight:700}.no{color:var(--mute)}
 .hl{margin-top:10px;font-size:13.5px;padding:8px 10px;border-radius:6px;background:var(--panel2)}
 .hl small{display:block;color:var(--mute);font-size:12px}
+.nlist{display:grid;gap:8px;margin:12px 0}
+.nc{--fc:var(--mute);display:block;text-decoration:none;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--fc);border-radius:8px;padding:9px 11px}
+.nc.f1{--fc:#ff3b30;background:color-mix(in srgb,#ff3b30 9%,var(--panel2))}.nc.f2{--fc:#ff8a00}.nc.f3{--fc:#ffd60a}
+.nc .nm{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-bottom:3px}
+.nc .nm b{color:var(--fc)}
+.nc .nt{font-size:15px;font-weight:650;line-height:1.3}
+.nc.old .nt{font-size:13.5px;font-weight:500}
+a.nc:hover{border-color:var(--fc)}a.nc:hover .nt{text-decoration:underline}
+.nc .go{margin-left:auto;color:var(--ink);font-weight:600}
+.nlink{color:var(--mute);text-decoration:none;margin-left:4px}.nlink:hover{color:var(--ink)}
 td.txt{white-space:normal;text-align:left;min-width:200px;line-height:1.35}
 
 /* chart panel */
@@ -404,6 +414,15 @@ function flame(n){
   return`<span class="fl f${k}" title="${esc(n.text)} (${age}${n.bad?', dilution risk':''})">${FLAME}${n.bad?'<span class="dil">D</span>':''}</span>`;
 }
 
+function newsAgeText(n){const h=newsAge(n);return h<1?Math.max(1,Math.round(h*60))+' min ago':h<48?(h<10?h.toFixed(1):Math.round(h))+' hours ago':Math.round(h/24)+' days ago'}
+function safeUrl(u){return /^https?:\/\//i.test(u||'')?u:''}
+function newsCards(items){
+  if(!items.length)return'<div class="hl"><small>News</small>No headline today</div>';
+  return items.map((n,i)=>{const h=newsAge(n),k=h<1?1:h<3?2:h<8?3:4,u=safeUrl(n.url);
+    const inner=`<div class="nm">${flame(n)}<b>${esc(newsAgeText(n))}</b><span>${esc(n.cat||'News')}</span>${n.source?`<span>· ${esc(n.source)}</span>`:''}${n.bad?'<span class="tag" style="color:var(--down)">Dilution risk</span>':''}${u?'<span class="go">Read ↗</span>':''}</div><div class="nt">${esc(n.text)}</div>`;
+    return u?`<a class="nc f${k}${i?' old':''}" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Open the article in a new tab">${inner}</a>`:`<div class="nc f${k}${i?' old':''}">${inner}</div>`}).join('');
+}
+
 /* ---------- scanner columns and lists ---------- */
 const COLS={
  time:['Time (UK)','l',a=>timeStr(a.t)],
@@ -463,16 +482,21 @@ class ScannerView{
 }
 
 class DetailsView{
-  constructor(){this.kind='details';this.el=el('pv pad')}
+  constructor(){this.kind='details';this.el=el('pv pad','<div class="dtop"></div><div class="nlist"></div><div class="dpil"></div>');this.h={}}
   init(p,api){this.api=api;this.update()}
+  // only touch the parts that changed, so a headline link isn't replaced while it's being clicked
+  put(cls,html){if(this.h[cls]!==html){this.h[cls]=html;this.el.querySelector('.'+cls).innerHTML=html}}
   update(){
     const s=getRow(cur(this));
-    if(!s){this.el.innerHTML='<div class="empty">Click a stock in the scanner to see its details.</div>';return}
+    if(!s){this.put('dtop','<div class="empty">Click a stock in the scanner to see its details.</div>');this.put('nlist','');this.put('dpil','');return}
     const c=chg(s);
-    this.el.innerHTML=`<div class="top"><span class="sym" style="font-size:20px">${esc(s.sym)}</span>${s.halted?'<span class="tag halt">Halted</span>':''}<span class="grow"></span><span class="big">${fmtP(s.price)}</span><span class="num ${c>=0?'up':'down'}" style="font-size:17px">${pct(c)}</span></div>
-  <div class="num" style="display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12.5px;margin:6px 0 8px"><span>HOD ${fmtP(s.hod)}</span><span>LOD ${fmtP(s.lod)}</span><span>Prev ${fmtP(s.prev)}</span><span>Vol ${fmtVol(s.vol)}</span><span>Avg ${fmtVol(s.avg)}</span><span>Float ${fmtVol(s.float)}</span></div>
-  <ul class="plist">${pillars(s).map(p=>`<li><span class="${p.ok?'ok':'no'}">${p.ok?'✓':'–'}</span><span>${p.k}</span><span class="num">${esc(p.v)}</span></li>`).join('')}</ul>
-  ${s.news?`<div class="hl"><small>${flame(s.news)} ${esc(s.news.cat)} · ${timeStr(s.news.t)}${s.news.bad?' · dilution risk':''}</small>${esc(s.news.text)}</div>`:'<div class="hl"><small>News</small>No headline today</div>'}`;
+    this.put('dtop',`<div class="top"><span class="sym" style="font-size:20px">${esc(s.sym)}</span>${s.halted?'<span class="tag halt">Halted</span>':''}<span class="grow"></span><span class="big">${fmtP(s.price)}</span><span class="num ${c>=0?'up':'down'}" style="font-size:17px">${pct(c)}</span></div>
+  <div class="num" style="display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12.5px;margin:6px 0 0"><span>HOD ${fmtP(s.hod)}</span><span>LOD ${fmtP(s.lod)}</span><span>Prev ${fmtP(s.prev)}</span><span>Vol ${fmtVol(s.vol)}</span><span>Avg ${fmtVol(s.avg)}</span><span>Float ${fmtVol(s.float)}</span></div>`);
+    this.put('nlist',newsCards(this.list&&this.list.sym===s.sym?this.list.items:(s.news?[s.news]:[])));
+    this.put('dpil',`<ul class="plist">${pillars(s).map(p=>`<li><span class="${p.ok?'ok':'no'}">${p.ok?'✓':'–'}</span><span>${p.k}</span><span class="num">${esc(p.v)}</span></li>`).join('')}</ul>`);
+    // all of today's headlines for this stock come from the server when the stock changes or new news arrives
+    const key=s.sym+'|'+(s.news?s.news.t:'');
+    if(this.key!==key){this.key=key;fetch('/api/news?sym='+encodeURIComponent(s.sym)).then(r=>r.json()).then(j=>{this.list={sym:s.sym,items:j.news||[]};if(cur(this)===s.sym)this.update()}).catch(()=>{})}
   }
 }
 
@@ -482,7 +506,7 @@ class NewsView{
   update(){
     const items=stocks.filter(s=>s.news&&s.news.text).sort((a,b)=>new Date(b.news.t)-new Date(a.news.t)).slice(0,150);
     const cs=cur(this),sig=items.map(s=>s.sym+s.news.t+s.price).join()+cs+Math.floor(simT/60000);if(sig===this.sig)return;this.sig=sig;
-    this.el.querySelector('tbody').innerHTML=items.map(s=>`<tr data-s="${esc(s.sym)}" class="${s.sym===cs?'sel':''}"><td class="l num">${hhmm(s.news.t)}</td><td class="l"><span class="sym">${esc(s.sym)}</span></td><td class="n ${chg(s)>=0?'up':'down'}">${pct(chg(s))}</td><td class="txt">${flame(s.news)} ${esc(s.news.text)}</td></tr>`).join('');
+    this.el.querySelector('tbody').innerHTML=items.map(s=>`<tr data-s="${esc(s.sym)}" class="${s.sym===cs?'sel':''}"><td class="l num">${hhmm(s.news.t)}</td><td class="l"><span class="sym">${esc(s.sym)}</span></td><td class="n ${chg(s)>=0?'up':'down'}">${pct(chg(s))}</td><td class="txt">${flame(s.news)} ${esc(s.news.text)}${safeUrl(s.news.url)?`<a class="nlink" href="${esc(s.news.url)}" target="_blank" rel="noopener noreferrer" title="Open the article">↗</a>`:''}</td></tr>`).join('');
     this.el.querySelector('.empty').hidden=items.length>0;
   }
 }

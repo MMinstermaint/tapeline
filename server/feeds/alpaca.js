@@ -153,7 +153,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   // 3b. Recent headlines, so overnight and premarket catalysts show up straight away
   const applyNews = items => {
     items.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)); // newest applied last, so it wins
-    for (const n of items) engine.newsItem(n.symbols || [], n.headline, Date.parse(n.created_at) || Date.now(), n.source);
+    for (const n of items) engine.newsItem(n.symbols || [], n.headline, Date.parse(n.created_at) || Date.now(), n.source, n.url);
   };
   async function loadNews(symbols, maxPages) {
     const start = new Date(Date.now() - 24 * 3600e3).toISOString();
@@ -177,7 +177,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
 
   // 4. News stream (works on the free plan too)
   connect(`wss://stream.data.alpaca.markets/v1beta1/news`, { news: ['*'] }, msg => {
-    if (msg.T === 'n') engine.newsItem(msg.symbols || [], msg.headline, Date.parse(msg.created_at) || Date.now(), msg.source);
+    if (msg.T === 'n') engine.newsItem(msg.symbols || [], msg.headline, Date.parse(msg.created_at) || Date.now(), msg.source, msg.url);
   });
 
   log('All reference data loaded.');
