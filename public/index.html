@@ -201,13 +201,20 @@ body.phone h1{font-size:19px}
 .pnav{flex:none;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:var(--panel2);padding-bottom:env(safe-area-inset-bottom,0px)}
 .pnav button{border:0;border-radius:0;background:transparent;min-height:52px;font-size:13px;color:var(--mute)}
 .pnav button[aria-pressed=true]{color:var(--ink);background:var(--panel);box-shadow:inset 0 3px 0 var(--sig)}
-#toasts{position:fixed;right:14px;top:70px;z-index:2500;display:grid;gap:8px;width:min(340px,calc(100vw - 28px));pointer-events:none}
-.toast{pointer-events:auto;display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;align-items:center;padding:10px 12px;border-radius:9px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--tc,var(--sig));box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;animation:tin .18s ease-out}
+#toasts{position:fixed;left:50%;top:6px;transform:translateX(-50%);z-index:2500;display:grid;gap:4px;justify-items:center;width:min(440px,calc(100vw - 24px));pointer-events:none}
+/* newest on top; older ones fade and shrink so they don't cover the panels */
+#toasts .toast{transition:opacity .25s,transform .25s}
+#toasts .toast:nth-child(2){opacity:.6;transform:scale(.94)}
+#toasts .toast:nth-child(3){opacity:.35;transform:scale(.88);pointer-events:none}
+#toasts .toast:nth-child(4){opacity:.18;transform:scale(.82);pointer-events:none}
+#toasts .toast:nth-child(n+5){display:none}
+#toasts .toast:hover{opacity:1;transform:none}
+.toast{pointer-events:auto;width:100%;box-sizing:border-box;display:grid;grid-template-columns:auto auto 1fr auto;gap:0 10px;align-items:center;padding:6px 10px;border-radius:9px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--tc,var(--sig));box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;animation:tin .18s ease-out}
 .toast:hover{background:var(--panel2)}
-.toast .ts{font:700 19px "JetBrains Mono",monospace;grid-row:span 2}
+.toast .ts{font:700 16px "JetBrains Mono",monospace}
 .toast .tk{font-weight:700;font-size:13.5px}
-.toast .tm{font-size:12.5px;color:var(--mute);font-family:"JetBrains Mono",monospace}
-.toast .tx2{grid-row:span 2;border:0;background:transparent;min-height:0;padding:2px 6px;color:var(--mute);font-size:16px}
+.toast .tm{font-size:12px;color:var(--mute);font-family:"JetBrains Mono",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.toast .tx2{border:0;background:transparent;min-height:0;padding:2px 6px;color:var(--mute);font-size:16px}
 @keyframes tin{from{transform:translateX(30px);opacity:0}}
 @media(prefers-reduced-motion:reduce){.toast{animation:none}}
 #pal b{font-size:12.5px;color:var(--mute);font-weight:500;padding:0 4px 2px}
@@ -391,11 +398,11 @@ let titleT=null;const baseTitle=document.title;
 function showToast(a){
   const box=$('toasts'),lab=LABEL[a.type]+(a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'% in 5m':'');
   const t=document.createElement('div');t.className='toast';t.style.setProperty('--tc',TCOL[a.type]||'var(--sig)');
-  t.innerHTML=`<span class="ts">${esc(a.sym)}</span><span class="tk">${esc(lab)}</span><button class="tx2" title="Dismiss">×</button><span class="tm">${fmtP(a.price)} · ${pct(a.chg||0)} · ${timeStr(a.t)}</span>`;
+  t.innerHTML=`<span class="ts">${esc(a.sym)}</span><span class="tk">${esc(lab)}</span><span class="tm">${fmtP(a.price)} · ${pct(a.chg||0)} · ${timeStr(a.t)}</span><button class="tx2" title="Dismiss">×</button>`;
   t.title='Click to open '+a.sym+' in your red linked panels';
   t.onclick=e=>{if(!e.target.closest('.tx2'))select(a.sym,'red');t.remove()};
-  box.prepend(t);while(box.children.length>5)box.lastChild.remove();
-  setTimeout(()=>t.remove(),12000);
+  box.prepend(t);while(box.children.length>4)box.lastChild.remove();
+  setTimeout(()=>t.remove(),8000);
   // the browser tab title shows it too, for when Tapeline is behind other windows
   document.title=`● ${a.sym} ${lab} | Tapeline`;clearTimeout(titleT);titleT=setTimeout(()=>document.title=baseTitle,15000);
   // and a desktop notification when Tapeline isn't the window in front
