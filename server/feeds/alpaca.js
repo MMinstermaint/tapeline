@@ -118,6 +118,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     });
     cache.avg = avgCache; saveCache();
   };
+  let newsFor = null; // set once news is ready: the last 3 days of headlines for one stock
   const background = async () => {
   await loadAverages();
   // 3a. Today's volume, high and low so far for anything moving, from 1 minute bars since 04:00 New York.
@@ -174,12 +175,14 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   log('Reference data loaded. Loading the last 24 hours of news...');
 
   // 3b. Recent headlines, so overnight and premarket catalysts show up straight away
+  let lastNews = 0; // newest headline time seen, from the stream or a lookup
   const applyNews = items => {
+    for (const n of items) { const t = Date.parse(n.created_at) || 0; if (t > lastNews) lastNews = t; }
     items.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)); // newest applied last, so it wins
     for (const n of items) engine.newsItem(n.symbols || [], n.headline, Date.parse(n.created_at) || Date.now(), n.source, n.url);
   };
-  async function loadNews(symbols, maxPages) {
-    const start = new Date(Date.now() - 24 * 3600e3).toISOString();
+  async function loadNews(symbols, maxPages, startMs) {
+    const start = new Date(startMs || Date.now() - 24 * 3600e3).toISOString();
     let token = '', pages = 0, items = [];
     do {
       const q = `start=${start}&limit=50&sort=desc&include_content=false${symbols ? '&symbols=' + symbols.join(',') : ''}${token ? '&page_token=' + token : ''}`;
@@ -190,7 +193,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     applyNews(items);
     return items.length;
   }
-  try { log(`Loaded ${await loadNews(null, 30)} recent headlines.`); } catch (e) { if (e.message === 'stopped') throw e; log('News history unavailable: ' + e.message); }
+  try { log(`Loaded ${await loadNews(null, 100)} recent headlines.`); } catch (e) { if (e.message === 'stopped') throw e; log('News history unavailable: ' + e.message); }
   // every 2 minutes, look up headlines for top movers that still have none
   const newsTimer = setInterval(async () => {
     if (ctl.stopped) return clearInterval(newsTimer);
@@ -198,10 +201,17 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
     if (missing.length) { try { await loadNews(missing, 2); } catch {} }
   }, 120000);
 
-  // 4. News stream (works on the free plan too)
+  // 4. News stream for every symbol (works on the free plan too)
   connect(`wss://stream.data.alpaca.markets/v1beta1/news`, { news: ['*'] }, msg => {
-    if (msg.T === 'n') engine.newsItem(msg.symbols || [], msg.headline, Date.parse(msg.created_at) || Date.now(), msg.source, msg.url);
+    if (msg.T === 'n') { const t = Date.parse(msg.created_at) || Date.now(); if (t > lastNews) lastNews = t; engine.newsItem(msg.symbols || [], msg.headline, t, msg.source, msg.url); }
   });
+  // every minute, fetch anything published since the newest headline we have, so a dropped or
+  // reconnecting stream (or a restart) never leaves a gap
+  const sweepTimer = setInterval(async () => {
+    if (ctl.stopped) return clearInterval(sweepTimer);
+    try { await loadNews(null, 10, Math.max(lastNews - 5 * 60e3, Date.now() - 24 * 3600e3)); } catch {}
+  }, 60000);
+  newsFor = async sym => loadNews([sym], 3, Date.now() - 3 * 864e5);
 
   log('All reference data loaded.');
   };
@@ -263,6 +273,7 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   background().catch(e => { if (e.message !== 'stopped') log('Background loading: ' + e.message); });
 
   return { name: feed === 'sip' ? 'Alpaca live' : 'Alpaca free (IEX)', clock: () => Date.now(),
+    newsFor: sym => newsFor ? newsFor(sym) : Promise.resolve(0),
     // 1 minute candles from the last few days, so a chart has history from before the app started
     history: async sym => {
       const start = new Date(Date.now() - 4 * 864e5).toISOString();

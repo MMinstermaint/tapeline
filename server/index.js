@@ -160,7 +160,16 @@ const server = http.createServer(async (req, res) => {
     return json(res, 405, { error: 'method' });
   }
   if (p === '/api/ping') return json(res, 200, { ok: true, version: VERSION });
-  if (p === '/api/news') { const s = engine.S.get(String(url.searchParams.get('sym') || '').toUpperCase()); return json(res, 200, { news: s ? (s.newsList || []) : [] }); }
+  if (p === '/api/news') {
+    const sym = String(url.searchParams.get('sym') || '').toUpperCase();
+    // look the stock's own headlines up straight away (at most every 2 minutes per stock), so the
+    // details panel never depends on having caught them in the general feed
+    if (feed.newsFor && engine.S.has(sym) && !(Date.now() - (newsLooked.get(sym) || 0) < 120e3)) {
+      newsLooked.set(sym, Date.now());
+      await Promise.race([feed.newsFor(sym).catch(() => 0), new Promise(r => setTimeout(r, 4000))]);
+    }
+    const s = engine.S.get(sym); return json(res, 200, { news: s ? (s.newsList || []) : [] });
+  }
   if (p === '/api/update/check' && req.method === 'POST') {
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
     await updater.check();
@@ -269,6 +278,7 @@ async function chartBars(sym) {
 }
 // 10 second candles for the hour before Tapeline started streaming this stock, built from trades
 const s10Cache = new Map();
+const newsLooked = new Map(); // stock -> when its own headlines were last looked up
 async function secBars(sym) {
   if (!feed.trades10) return [];
   const c = s10Cache.get(sym);
