@@ -5,7 +5,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23ff7a2f%22/%3E%3Cpath d=%22M8 9h16M8 16h16M8 23h10%22 stroke=%22white%22 stroke-width=%223%22 stroke-linecap=%22round%22/%3E%3C/svg%3E">
 <title>Tapeline Journal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=Roboto+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 /* Tapeline Journal: the scanner's sibling. Same graphite ground, paper ink, tape green and red,
    one signal orange. A ledger you read after the bell: calm, dense, every figure in mono. */
@@ -26,7 +26,7 @@
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Schibsted Grotesk",system-ui,sans-serif}
-.num,td.n,th.n{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.num,td.n,th.n{font-family:"Roboto Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
 td.n,th.n{text-align:right}
 .wrap{max-width:1280px;margin:0 auto;padding-inline:16px}
 header{border-bottom:1px solid var(--line);background:var(--panel)}
@@ -58,7 +58,7 @@ h3{font-size:14px;margin:0 0 8px;color:var(--mute);font-weight:500}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
 .tile .k{font-size:12px;color:var(--mute)}
-.tile .v{font:600 22px/1.2 "JetBrains Mono",monospace;margin-top:4px;font-variant-numeric:tabular-nums}
+.tile .v{font:600 22px/1.2 "Roboto Mono",monospace;margin-top:4px;font-variant-numeric:tabular-nums}
 .tile .s{font-size:12px;color:var(--mute);margin-top:2px}
 .tile.hero{grid-column:span 2}
 .tile.hero .v{font-size:32px}
@@ -93,19 +93,19 @@ tr.click:hover td{background:var(--sel)}
 .day.win{background:color-mix(in srgb,var(--up) 14%,var(--panel));border-color:color-mix(in srgb,var(--up) 45%,var(--line))}
 .day.loss{background:color-mix(in srgb,var(--down) 13%,var(--panel));border-color:color-mix(in srgb,var(--down) 45%,var(--line))}
 .day .d{color:var(--mute)}
-.day .p{font:600 14px "JetBrains Mono",monospace;margin-top:auto}
+.day .p{font:600 14px "Roboto Mono",monospace;margin-top:auto}
 .day.wk{background:var(--panel2)}
 @media (max-width:700px){.cal{grid-template-columns:repeat(5,1fr)}.cal .wkc{display:none}.day{min-height:62px;padding:4px}.day .p{font-size:11px}}
 /* trade view */
 .tvHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:14px 0 10px}
 .tvHead .sym{font-size:28px;font-weight:700;letter-spacing:-.02em}
-.tvHead .pnl{font:600 26px "JetBrains Mono",monospace}
+.tvHead .pnl{font:600 26px "Roboto Mono",monospace}
 #tchart{height:420px;border:1px solid var(--line);border-radius:10px;background:var(--panel);position:relative;overflow:hidden}
 #tchart .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute);padding:20px;text-align:center}
 .tvGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
 @media (max-width:860px){.tvGrid{grid-template-columns:1fr}}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:13.5px}
-.kv dt{color:var(--mute)}.kv dd{margin:0;font-family:"JetBrains Mono",monospace;text-align:right}
+.kv dt{color:var(--mute)}.kv dd{margin:0;font-family:"Roboto Mono",monospace;text-align:right}
 .tagEdit{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
 .tagEdit input{width:180px}
 .saved{font-size:12px;color:var(--mute);margin-left:8px}
@@ -323,7 +323,7 @@ function equityChart(box,trades){
   const area=line+`L${X(pts.length-1)} ${Y(0)}L${X(0)} ${Y(0)}Z`;
   const col=css('--blue');
   box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Running total of profit and loss">
-    ${ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="2 4"'}/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)" font-family="JetBrains Mono">${kfmt(v)}</text>`).join('')}
+    ${ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="2 4"'}/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)" font-family="Roboto Mono">${kfmt(v)}</text>`).join('')}
     <path d="${area}" fill="${col}" opacity=".12"/>
     <path d="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>
     <text x="${m.l}" y="${H-6}" font-size="11" fill="var(--mute)">${shortDay(trades[0].date)}</text>
@@ -347,7 +347,7 @@ function dailyChart(box,daysMap){
   const Y=v=>m.t+(H-m.t-m.b)*(1-(v-y0)/(y1-y0||1)),slot=(W-m.l-m.r)/d.length,bw=Math.max(2,Math.min(26,slot-2));
   const bars=d.map(([day,v],i)=>{const x=m.l+i*slot+(slot-bw)/2,y=Math.min(Y(v),Y(0)),h=Math.max(1,Math.abs(Y(v)-Y(0)));return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="var(${v>=0?'--up':'--down'})" data-i="${i}"/>`}).join('');
   box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Profit and loss per day">
-    ${ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="2 4"'}/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)" font-family="JetBrains Mono">${kfmt(v)}</text>`).join('')}
+    ${ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="2 4"'}/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)" font-family="Roboto Mono">${kfmt(v)}</text>`).join('')}
     ${bars}
     <text x="${m.l}" y="${H-6}" font-size="11" fill="var(--mute)">${shortDay(d[0][0])}</text>
     <text x="${W-m.r}" y="${H-6}" font-size="11" fill="var(--mute)" text-anchor="end">${shortDay(d[d.length-1][0])}</text></svg>`;
@@ -539,7 +539,7 @@ async function drawTradeChart(t){
   if(!bars.length){box.innerHTML='<div class="msg">No candles found for this trade.</div>';return}
   box.innerHTML='';
   const off=tzOff(t.open,S.tz)/1000,sh=s=>s+off;
-  const c=L.createChart(box,{autoSize:true,layout:{background:{color:'transparent'},textColor:css('--mute'),fontFamily:'JetBrains Mono'},grid:{vertLines:{color:alpha(css('--line'),.5)},horzLines:{color:alpha(css('--line'),.5)}},
+  const c=L.createChart(box,{autoSize:true,layout:{background:{color:'transparent'},textColor:css('--mute'),fontFamily:'Roboto Mono, monospace'},grid:{vertLines:{color:alpha(css('--line'),.5)},horzLines:{color:alpha(css('--line'),.5)}},
     rightPriceScale:{borderColor:css('--line')},timeScale:{borderColor:css('--line'),timeVisible:true,secondsVisible:false},crosshair:{mode:0},localization:{priceFormatter:p=>px(p)}});
   chart=c;
   const up=css('--up'),dn=css('--down');
