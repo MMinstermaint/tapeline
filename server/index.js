@@ -123,7 +123,7 @@ const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'applic
 const journal = startJournal({ dataDir, getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 
 // trading bot: Alpaca paper account only
-const bot = startBot({ engine, getSettings: () => settings, saveSettings: () => saveSettings(), getBars: sym => chartBars(sym),
+const bot = startBot({ engine, dataDir, getSettings: () => settings, saveSettings: () => saveSettings(), getBars: sym => chartBars(sym),
   log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 
 const backtest = startBacktest({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });

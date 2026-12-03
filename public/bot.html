@@ -71,6 +71,14 @@ legend{font-size:12.5px;color:var(--mute);padding:0 4px}
 .curve svg{width:100%;height:100%;display:block}
 .perfHead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .perfHead h2{margin:0}
+.whyRow td{white-space:normal;background:var(--panel2)}
+.why{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 16px;padding:6px 2px;font-size:13px}
+.why div span{display:block;font-size:11.5px;color:var(--mute)}
+.why div b{font-family:"Roboto Mono",monospace;font-weight:600}
+.why .wide{grid-column:1/-1}
+tr.hasWhy{cursor:pointer}
+tr.hasWhy td:nth-child(2) b::after{content:" ▸";color:var(--mute);font-weight:400}
+tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
 #toast{position:fixed;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9}
 </style>
 <header><div class="wrap">
@@ -186,7 +194,7 @@ async function api(body){
   if(r.status===401){location.href='/login';return null}
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Error '+r.status);return j;
 }
-let D=null,formFilled=false;
+let D=null,formFilled=false;const OPEN=new Set();
 function render(j){
   D=j;const c=j.settings;
   $('state').textContent=c.on?'Running':'Off';$('state').className='badge '+(c.on?'on':'off');
@@ -198,8 +206,8 @@ function render(j){
   $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=j.open?'US market open':'US market closed';
   const st=j.strategies[c.strategy];if(st){$('stratName').textContent='Strategy: '+st.name;$('stratAbout').textContent=`On ${c.candle} minute candles. `+st.about+' '+({half:'Trailing stop: on (sells half at the target, trails the rest).',trail:'Trailing stop: on (no fixed target, trails it all).',off:'Trailing stop: off (fixed target).'}[c.trail]||'')}
   $('rows').innerHTML=j.rows.length?j.rows.map(r=>`<tr><td><b>${esc(r.sym)}</b></td><td class="n">${r.held||'sold'}</td><td class="n">${r.held?px(r.price):'–'}</td><td class="n ${cls(r.pnl)}">${money(r.pnl)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No bot trades yet today</td></tr>';
-  $('orders').innerHTML=j.orders.length?j.orders.map(o=>{const sl=o.legs.find(l=>l.type==='stop'),tp=o.legs.find(l=>l.type==='limit');
-    return `<tr><td class="num">${o.t?uk(Date.parse(o.t)):''}</td><td><b>${esc(o.sym)}</b></td><td>${o.exit?'sell (bot exit)':esc(o.side)}</td><td class="n">${esc(o.qty)}</td><td class="n">${px(o.avg)}</td><td>${esc(o.status.replace(/_/g,' '))}</td><td class="n">${sl?px(sl.price)+(sl.status==='filled'?' hit':''):'–'}</td><td class="n">${tp?px(tp.price)+(tp.status==='filled'?' hit':''):'–'}</td></tr>`}).join(''):'<tr><td colspan="8" style="color:var(--mute)">No orders yet today</td></tr>';
+  $('orders').innerHTML=j.orders.length?j.orders.map(o=>{const sl=o.legs.find(l=>l.type==='stop'),tp=o.legs.find(l=>l.type==='limit'),w=(j.reasons||{})[o.id],op=w&&OPEN.has(o.id);
+    return `<tr${w?` class="hasWhy${op?' open':''}" data-why="${esc(o.id)}"`:''}><td class="num">${o.t?uk(Date.parse(o.t)):''}</td><td><b>${esc(o.sym)}</b></td><td>${o.exit?'sell (bot exit)':esc(o.side)}</td><td class="n">${esc(o.qty)}</td><td class="n">${px(o.avg)}</td><td>${esc(o.status.replace(/_/g,' '))}</td><td class="n">${sl?px(sl.price)+(sl.status==='filled'?' hit':''):'–'}</td><td class="n">${tp?px(tp.price)+(tp.status==='filled'?' hit':''):'–'}</td></tr>${op?`<tr class="whyRow"><td colspan="8">${whyHtml(w)}</td></tr>`:''}`}).join(''):'<tr><td colspan="8" style="color:var(--mute)">No orders yet today</td></tr>';
   $('log').innerHTML=j.log.length?j.log.map(l=>`<div class="${esc(l.kind)}"><span class="t">${uk(l.t)}</span><span>${esc(l.msg)}</span></div>`).join(''):'<div class="skip">Nothing yet. When the bot is running it writes every trade, and every setup it skips, here.</div>';
   if(!formFilled){fill(c);formFilled=true}
 }
@@ -252,7 +260,7 @@ function renderPerf(){
   const rowsG=(g,f)=>g.length?g.map(x=>`<tr><td>${f(x.k)}</td><td class="n">${x.n}</td><td class="n">${x.w}</td><td class="n ${cls(x.p)}">${money(x.p)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No closed trades yet</td></tr>';
   $('pDays').innerHTML=rowsG(group(done,'day').sort((a,b)=>b.k<a.k?-1:1),dayStr);
   $('pSyms').innerHTML=rowsG(group(done,'sym').sort((a,b)=>b.p-a.p),k=>'<b>'+esc(k)+'</b>');
-  $('pTrades').innerHTML=all.length?all.slice().sort((a,b)=>b.in-a.in).map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${uk(t.in)}</td><td><b>${esc(t.sym)}</b></td><td class="n">${t.qty}</td><td class="n">${px(t.entry)}</td><td class="n">${t.exit!=null?px(t.exit):'–'}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.out?held(t.out-t.in):'–'}</td><td class="n ${cls(t.pnl)}">${t.pnl!=null?money(t.pnl):'–'}</td><td class="n ${cls(t.r)}">${t.r!=null?(t.r>0?'+':'')+t.r.toFixed(1)+'R':'–'}</td></tr>`).join(''):'<tr><td colspan="12" style="color:var(--mute)">No bot trades yet. They appear here once the bot has traded.</td></tr>';
+  $('pTrades').innerHTML=all.length?all.slice().sort((a,b)=>b.in-a.in).map(t=>{const key='p'+t.sym+t.in,op=t.why&&OPEN.has(key);return `<tr${t.why?` class="hasWhy${op?' open':''}" data-why="${esc(key)}"`:''}><td>${dayStr(t.day)}</td><td class="num">${uk(t.in)}</td><td><b>${esc(t.sym)}</b></td><td class="n">${t.qty}</td><td class="n">${px(t.entry)}</td><td class="n">${t.exit!=null?px(t.exit):'–'}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.out?held(t.out-t.in):'–'}</td><td class="n ${cls(t.pnl)}">${t.pnl!=null?money(t.pnl):'–'}</td><td class="n ${cls(t.r)}">${t.r!=null?(t.r>0?'+':'')+t.r.toFixed(1)+'R':'–'}</td></tr>${op?`<tr class="whyRow"><td colspan="12">${whyHtml(t.why)}</td></tr>`:''}`}).join(''):'<tr><td colspan="12" style="color:var(--mute)">No bot trades yet. They appear here once the bot has traded.</td></tr>';
 }
 async function loadPerf(){try{const r=await fetch('/api/bot/history',{headers:{'X-Tapeline':'1'}});const j=await r.json();if(r.ok){H=j.trades||[];renderPerf()}else{H=[];renderPerf()}}catch(e){}}
 $('range').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;RANGE=+b.dataset.d;for(const x of $('range').children)x.setAttribute('aria-pressed',x===b);renderPerf()};
@@ -278,4 +286,22 @@ function renderBt(j){
 async function btPoll(){try{const r=await fetch('/api/bot/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderBt(j);if(j.running)setTimeout(btPoll,1500)}catch(e){}}
 $('btRun').onclick=async()=>{try{const r=await fetch('/api/bot/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('btDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderBt(j);setTimeout(btPoll,1000)}catch(e){toast(e.message)}};
 btPoll();
+/* ---------- why the bot bought ---------- */
+const vol=v=>v==null?'–':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'K':String(Math.round(v));
+function whyHtml(w){
+  const f=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
+  const ago=w.news?Math.round((w.t-w.news.t)/60000):null;
+  return `<div class="why">`+
+    f('Bought at (UK)',uk(w.t))+f('Candles',(w.candles||'?')+' minute')+
+    f('9 EMA at the cross',px(w.ema))+f('VWAP at the cross',px(w.vwap))+
+    f('Candle before',`EMA ${px(w.prevEma)} vs VWAP ${px(w.prevVwap)}`)+f('9 EMA rise into cross',w.emaRise!=null?'+'+w.emaRise.toFixed(2)+'%':'–')+
+    f('Low of day',`${px(w.low)} at ${w.lowAt?uk(w.lowAt).slice(0,5):'?'}`)+f('Unit (low → cross)',px(w.unit))+
+    f('Price / prev close',`${px(w.price)} / ${px(w.prevClose)}`)+f('Up on the day',w.chg!=null?w.chg.toFixed(1)+'%':'–')+
+    f('High of day',px(w.hod))+f('Relative volume',w.rv!=null?w.rv.toFixed(1)+'x':'–')+f('Volume today',vol(w.vol))+f('Float',w.float?vol(w.float):'unknown')+
+    f('Bid / ask',`${px(w.bid)} / ${px(w.ask)}`)+f('Spread',w.spread!=null?w.spread.toFixed(2)+'%':'–')+
+    f('Order',`${w.qty} @ up to ${px(w.limit)}`)+f('Stop / target',`${px(w.stop)} / ${px(w.target)}`)+f('Risk',w.risk!=null?'$'+w.risk.toFixed(0):'–')+
+    f('Exit plan',{half:'Half at target, trail the rest',trail:'Trail it all',off:'Fixed target'}[w.trail]||'–')+
+    `<div class="wide"><span>Latest news${w.news?` (${esc(w.news.cat||'')}, ${ago!=null?(ago<60?ago+' min':Math.round(ago/60)+' h')+' before':''})`:''}</span><b style="font-family:inherit;font-weight:500">${w.news?esc(w.news.text):'No headline'}</b></div></div>`;
+}
+document.addEventListener('click',e=>{const tr=e.target.closest('tr.hasWhy');if(!tr)return;const k=tr.dataset.why;OPEN.has(k)?OPEN.delete(k):OPEN.add(k);if(D)render(D);renderPerf()});
 </script>
