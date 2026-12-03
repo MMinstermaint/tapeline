@@ -126,7 +126,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
   </section>
   <section class="card" id="bt">
     <div class="perfHead"><h2>Backtest: how would this strategy have done?</h2><span class="grow"></span>
-      <label style="font-size:12.5px;color:var(--mute)">Past <select id="btDays"><option value="10">10 days</option><option value="20" selected>20 days</option><option value="40">40 days</option><option value="60">60 days</option></select></label>
+      <label style="font-size:12.5px;color:var(--mute)">Past <select id="btDays"><option value="10">10 days</option><option value="20" selected>20 days</option><option value="40">40 days</option><option value="60">60 days</option><option value="125">6 months</option><option value="250">1 year (slow)</option></select></label>
       <button class="primary" id="btRun" style="background:var(--sig);border-color:var(--sig)">Run backtest</button></div>
     <p class="help">Replays the 9 EMA / VWAP cross on real past days, using the biggest gappers each morning ($1 to $50, gapped up 4%+, top 25 a day) from 09:30 to 15:30 New York so you can see which hours work. It compares 5 and 1 minute candles and the three ways of taking profit, then breaks the best one down by price, % up, gap and time of day. Results are in R (1R = what a trade risked), so they don't depend on your risk setting. It takes a minute or two.</p>
     <p id="btStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
