@@ -92,7 +92,7 @@ class Engine extends EventEmitter {
     s.price = price;
     s.vol += size;
     if (s.lod == null || price < s.lod) s.lod = price;
-    if (s.open == null && isRegular(ts)) s.open = price;
+    if (isRegular(ts)) { if (s.open == null) s.open = price; s.rclose = price; }
 
     // 10 second candle
     const t = Math.floor(ts / 1000 / BAR_SEC) * BAR_SEC;
@@ -156,7 +156,11 @@ class Engine extends EventEmitter {
       const n = { cat: c.cat, bad: c.bad, text: headline, t: ts, source: source || '', url: url || '' };
       // today's headlines for the stock details panel, newest first, without repeats
       const list = s.newsList || (s.newsList = []);
-      if (!list.some(x => x.text === headline)) { list.push(n); list.sort((a, b) => b.t - a.t); if (list.length > 10) list.length = 10; }
+      // the same story often arrives from Benzinga and from the press-release wire with small differences
+      const norm = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const key = norm(headline);
+      if (list.some(x => norm(x.text) === key)) continue;
+      { list.push(n); list.sort((a, b) => b.t - a.t); if (list.length > 10) list.length = 10; }
       if (!s.news || ts >= s.news.t) s.news = n;
     }
   }
@@ -246,8 +250,13 @@ class Engine extends EventEmitter {
   // Call at 04:00 ET each day if the app runs overnight
   resetDay() {
     for (const s of this.S.values()) {
-      if (s.price) s.prev = s.price;
-      Object.assign(s, { open: null, hod: null, lod: null, vol: 0, bars: [], c5: 0, news: null, newsList: [], halted: false });
+      // yesterday's 4pm close, not the last after-hours print
+      if (s.rclose || s.price) s.prev = s.rclose || s.price;
+      // headlines are kept (the flame colour shows their age); only drop ones older than 3 days
+      const old = Date.now() - 3 * 864e5;
+      if (s.newsList) s.newsList = s.newsList.filter(n => n.t >= old);
+      if (s.news && s.news.t < old) s.news = null;
+      Object.assign(s, { open: null, hod: null, lod: null, vol: 0, bars: [], c5: 0, rclose: null, halted: false });
     }
     this.alerts.length = 0; this.halts.length = 0;
   }

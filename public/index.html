@@ -1031,7 +1031,7 @@ $('setBtn').onclick=async()=>{
     $('sSecret').value='';$('sSecret').placeholder=st.hasAlpaca?'Saved. Leave blank to keep':'';
     $('sFmp').value='';$('sFmp').placeholder=st.hasFmp?'Saved. Leave blank to keep':'';
     $('sPaper').checked=st.paper;$('sMin').value=st.minPrice;$('sMax').value=st.maxPrice;$('sRun').value=st.runStep||5;
-    $('sStatus').innerText=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'?'\nFloat: '+(st.floatStatus||'starting...'):'');
+    $('sStatus').innerText=(st.status?'Status: '+st.status:'')+(st.feed==='alpaca'?'\nFloat: '+(st.floatStatus||'starting...')+'\nNews: Benzinga live feed (via Alpaca). '+(st.newsStatus||''):'');
   }catch(e){$('sErr').textContent='Could not reach the Tapeline app. Is its window still open?'}
   $('sVer').textContent=appVersion?'You have Tapeline v'+appVersion+'.':'';
   syncKeyBox();$('setDlg').showModal();

@@ -138,7 +138,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/settings') {
     // custom header blocks other websites from changing settings through your browser
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
-    if (req.method === 'GET') return json(res, 200, { ...publicSettings(), status, floatStatus: floatState ? floatState.status : '' });
+    if (req.method === 'GET') return json(res, 200, { ...publicSettings(), status, floatStatus: floatState ? floatState.status : '', newsStatus: typeof wiresState !== 'undefined' ? wiresState.status : '' });
     if (req.method === 'POST') {
       let body; try { body = JSON.parse(await readBody(req)); } catch { return json(res, 400, { error: 'bad request' }); }
       const feedKey = () => JSON.stringify([settings.feed, settings.alpacaFeed, settings.paper, settings.alpacaKey, settings.alpacaSecret, settings.minPrice, settings.maxPrice]);
@@ -372,6 +372,7 @@ setInterval(() => {
 const updater = CLOUD ? { state: {}, check: async () => {}, install: async () => { throw new Error('The web version updates itself automatically.'); } } : startUpdater({ version: VERSION, repo: UPDATE_REPO, isSea, log });
 const updateInfo = () => { const u = updater.state; return u.latest ? { latest: u.latest, notes: u.notes, canSelf: u.canSelfUpdate, busy: u.busy, error: u.error, page: UPDATE_REPO ? `https://github.com/${UPDATE_REPO}/releases/latest` : '' } : null; };
 const floatState = startFloat(engine, () => settings.fmpKey || '', dataDir, log, () => settings.feed === 'alpaca');
+const wiresState = require('./wires').startWires(engine, log, () => settings.feed === 'alpaca');
 
 let listenTries = 0;
 server.on('error', e => {
