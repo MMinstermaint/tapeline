@@ -539,6 +539,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       let reason = d.skip || 'Setup passed: the bot would have bought here if it was in its 30 stocks and under its daily limits', ok = !d.skip;
       if (ok && (min < c.startET || min >= c.endET)) { ok = false; reason = 'Setup passed, but outside the bot\'s trading hours'; }
       else if (ok && c.universe === 'movers' && pctUp < c.minChg) { ok = false; reason = `Setup passed, but it was only up ${pctUp.toFixed(1)}% then (needs ${c.minChg}%+)`; }
+      else if (ok && d.entry > 0 && (d.entry - d.stop) / d.entry > 0.08) { ok = false; reason = `Setup passed, but the stop would have been ${((d.entry - d.stop) / d.entry * 100).toFixed(1)}% below the price (the bot skips anything over 8%: the low of day was too far down)`; }
       const key = String(cur.time); // one line per candle
       if (key === lastKey) continue;
       lastKey = key;
