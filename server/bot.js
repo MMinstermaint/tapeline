@@ -1,5 +1,6 @@
 // Tapeline bot: trades Tapeline's alerts on an Alpaca PAPER account only.
-// Every entry carries its stop (held by Alpaca), plus either a fixed target or a trailing stop the bot moves up; sized from a fixed dollar risk,
+// In regular hours every entry carries its stop (held by Alpaca), plus either a fixed target or a trailing stop the bot moves up; sized from a fixed dollar risk,
+// In pre-market and after-hours Alpaca only takes limit orders, so there the bot watches the stop and target itself and sells with limit orders.
 // with daily limits and a Stop button that cancels the bot's orders and sells its positions.
 // Strategies are small functions that look at a live alert and the stock's state and return
 // { stop } to buy, or { skip: 'reason' }.
@@ -13,12 +14,16 @@ const STAG = 'tlbs-'; // a stop the bot moved up (breakeven or trailing)
 const isBot = id => id.startsWith(TAG) || id.startsWith(XTAG) || id.startsWith(STAG);
 // trailing trades carry their starting risk per share, target and mode in the order id,
 // so the bot can pick them up again after a restart: tlb-SYM-time-r0.25-t6.10-mh
-const meta = id => { const m = /-r([\d.]+)-t([\d.]+)-m([th])$/.exec(id || ''); return m ? { r: +m[1], t: +m[2], m: m[3] === 'h' ? 'half' : 'trail' } : null; };
+// pre-market / after-hours entries have -e- before the r part, and mode f = fixed target: tlb-SYM-time-e-r0.25-t6.10-mf
+const meta = id => { const m = /-r([\d.]+)-t([\d.]+)-m([thf])$/.exec(id || ''); return m ? { r: +m[1], t: +m[2], m: { h: 'half', t: 'trail', f: 'off' }[m[3]], ext: /-e-r[\d.]+-t/.test(id) } : null; };
+// which part of the day a New York minute is in (for tagging trades): before 9:30 pre-market, after 16:00 after-hours
+const sessionOf = min => min < 570 ? 'pre' : min < 960 ? 'regular' : 'post';
+const SESSION_NAME = { pre: 'pre-market', regular: 'regular hours', post: 'after-hours' };
 
 const DEFAULTS = {
   on: false, strategy: 'emaVwap', universe: 'movers', watchlist: '',
   risk: 50, maxTrades: 5, maxLoss: 150, maxPos: 5000,
-  startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK)
+  startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK). Can run 4:00 (pre-market) to 20:00 (end of after-hours)
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
   timeStopMins: 15, candle: 5,          // candle size in minutes: 1 or 5
   trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
@@ -88,6 +93,34 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   const logs = [];
   const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log('Bot: ' + msg); };
   const st = { orders: [], positions: [], account: null, clock: null, error: '', at: 0, busy: new Set(), lastPnl: 0 };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // --- today's trading hours from Alpaca's calendar (so holidays and early closes count) ---
+  // pre-market from session_open (4:00), regular open to close (9:30 to 16:00), after-hours to session_close (20:00), New York time
+  const cal = { day: '', d: null, at: 0 };
+  async function calendar() {
+    const day = etDay(Date.now());
+    if (cal.day === day && Date.now() - cal.at < 3600e3) return cal.d;
+    const hmin = v => { const m = /^(\d{1,2}):?(\d{2})/.exec(String(v || '')); return m ? +m[1] * 60 + +m[2] : null; };
+    try {
+      const r = await call('GET', `${PAPER}/v2/calendar?start=${day}&end=${day}`), x = (r || []).find(x => x.date === day);
+      cal.d = x ? { open: hmin(x.open), close: hmin(x.close), pre: hmin(x.session_open) ?? 240, post: hmin(x.session_close) ?? 1200 } : null;
+      cal.at = Date.now();
+    } catch { if (cal.day !== day) cal.d = null; cal.at = Date.now() - 3600e3 + 60e3; } // try again in a minute
+    cal.day = day;
+    return cal.d;
+  }
+  // 'pre', 'regular', 'post', or null when the market is shut (overnight, weekends, holidays)
+  function sessionNow(min = etParts(Date.now()).min) {
+    const d = cal.day === etDay(Date.now()) ? cal.d : null;
+    if (!d || d.open == null || d.close == null) return null;
+    if (min >= d.open && min < d.close) return 'regular';
+    if (min >= d.pre && min < d.open) return 'pre';
+    if (min >= d.close && min < d.post) return 'post';
+    return null;
+  }
+  // everything is sold 10 minutes before the last session the bot trades in ends (16:00, or 20:00 if it trades after-hours)
+  function flatAt(c = cfg()) { const d = cal.d; if (!d) return 950; return (c.endET > d.close ? d.post : d.close) - 10; }
 
   const H = () => { const s = getSettings(); return { 'APCA-API-KEY-ID': s.alpacaKey, 'APCA-API-SECRET-KEY': s.alpacaSecret, 'Content-Type': 'application/json' }; };
   async function call(method, url, body) {
@@ -106,6 +139,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   function todayStart() { const d = new Date(); return new Date(d.getTime() - 20 * 3600e3).toISOString(); }
   async function refresh() {
     if (!ready()) return;
+    calendar().catch(() => {});
     try {
       const [orders, positions, account, clock] = await Promise.all([
         call('GET', `${PAPER}/v2/orders?status=all&nested=true&limit=500&after=${todayStart()}`),
@@ -149,9 +183,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   const seenCross = new Map(); // stock -> minute of the last cross acted on, so one cross = one decision
   async function scan() {
     const c = cfg();
-    if (!c.on || !ready() || !st.clock || !st.clock.is_open) return;
-    const { min } = etParts(Date.now());
-    if (min < c.startET || min >= c.endET || min >= 945) return;
+    if (!c.on || !ready()) return;
+    const { min } = etParts(Date.now()), ses = sessionNow(min);
+    if (!ses || min < c.startET || min >= c.endET || min >= flatAt(c) - 5) return;
     const sum = summary();
     if (sum.pnl <= -c.maxLoss || sum.trades >= c.maxTrades) return;
     const strat = STRATEGIES[c.strategy] || STRATEGIES.emaVwap;
@@ -175,7 +209,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       if (now.symbols.has(s.sym)) { skip('already traded it today'); continue; }
       if (st.positions.some(p => p.symbol === s.sym)) { skip('already holding it'); continue; }
       st.busy.add(s.sym);
-      try { await enter(s.sym, d, c, s); }
+      try { await enter(s.sym, d, c, s, ses); }
       catch (e) { note(`Could not buy ${s.sym}: ${e.message}`, 'err'); }
       finally { setTimeout(() => st.busy.delete(s.sym), 60e3); }
     }
@@ -184,7 +218,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   const tick = p => p >= 1 ? 0.01 : 0.0001;
   const rnd = (p, dir) => { const t = tick(p); return +(dir > 0 ? Math.ceil(p / t - 1e-9) * t : Math.floor(p / t + 1e-9) * t).toFixed(p >= 1 ? 2 : 4); };
 
-  async function enter(sym, d, c, s) {
+  async function enter(sym, d, c, s, ses = 'regular') {
+    const ext = ses !== 'regular';
     const q = await call('GET', `${DATA}/v2/stocks/${sym}/quotes/latest?feed=${getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip'}`);
     const bid = +q.quote.bp, ask = +q.quote.ap;
     if (!(bid > 0 && ask > 0)) return note(`${sym} crossed but skipped: no live quote`, 'skip');
@@ -197,19 +232,21 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     const qty = Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
     if (qty < 1) return note(`${sym} crossed but skipped: risk too small for one share`, 'skip');
     const trailing = c.trail === 'half' || c.trail === 'trail';
-    const id = TAG + sym + '-' + Date.now() + (trailing ? `-r${+dist.toFixed(4)}-t${target}-m${c.trail === 'half' ? 'h' : 't'}` : '');
+    const id = TAG + sym + '-' + Date.now() + (ext ? '-e' : '') + (trailing || ext ? `-r${+dist.toFixed(4)}-t${target}-m${{ half: 'h', trail: 't' }[c.trail] || 'f'}` : '');
     // fixed target: a bracket order (Alpaca holds the stop and the target). Trailing: the entry plus its stop only,
     // and the bot moves that stop up and takes the target itself.
     const body = { symbol: sym, qty: String(qty), side: 'buy', type: 'limit', limit_price: String(entry), time_in_force: 'gtc', client_order_id: id, stop_loss: { stop_price: String(stop) } };
-    if (trailing) body.order_class = 'oto'; else { body.order_class = 'bracket'; body.take_profit = { limit_price: String(target) }; }
+    if (ext) { // pre-market / after-hours: Alpaca only takes a plain limit order, so the bot holds the stop and target itself
+      delete body.stop_loss; body.time_in_force = 'day'; body.extended_hours = true;
+    } else if (trailing) body.order_class = 'oto'; else { body.order_class = 'bracket'; body.take_profit = { limit_price: String(target) }; }
     const o = await call('POST', `${PAPER}/v2/orders`, body);
     if (s) {
       reasons[id] = { t: Date.now(), sym, ...d.why, price: s.price, prevClose: s.prev, chg: (s.price / s.prev - 1) * 100, rv: engine.rvol(s), float: s.float, hod: s.hod, vol: s.vol,
-        bid, ask, spread, limit: entry, stop, target, qty, risk: qty * dist, unit: d.unit, trail: c.trail, universe: c.universe,
+        bid, ask, spread, limit: entry, stop, target, qty, risk: qty * dist, unit: d.unit, trail: c.trail, universe: c.universe, session: ses,
         news: s.news ? { text: s.news.text, t: s.news.t, cat: s.news.cat, source: s.news.source } : null };
       saveReasons();
     }
-    note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (risk $${(qty * dist).toFixed(0)})`, 'buy');
+    note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
     st.orders.unshift(o);
     // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
     setTimeout(async () => {
@@ -229,7 +266,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       const legs = o.legs || [], tp = legs.find(l => l.type === 'limit'), sl = legs.find(l => l.type === 'stop'), mt = meta(o.client_order_id);
       if (Date.now() - Date.parse(o.filled_at) < c.timeStopMins * 60e3) continue;
       let unit;
-      if (mt) { const cur = openStop(o.symbol); if (!cur || +cur.stop_price >= +o.filled_avg_price) continue; unit = mt.r * 3; }
+      if (mt) { const lv = stopLevel(o); if (lv == null || lv >= +o.filled_avg_price) continue; unit = mt.r * 3; }
       else { if (!tp || !sl || tp.status === 'filled' || sl.status === 'filled' || tp.status === 'canceled') continue; unit = (+tp.limit_price - +sl.stop_price) * 0.75; }
       const p = st.positions.find(p => p.symbol === o.symbol);
       if (!p) continue;
@@ -250,6 +287,64 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     for (const o of st.orders) for (const x of [o, ...(o.legs || [])]) if (x.symbol === sym && x.side === 'sell' && x.type === 'stop' && OPEN.includes(x.status)) return x;
     return null;
   }
+  // where a trade's stop is now: Alpaca's stop order if there is one, else the level the bot keeps itself
+  // (pre-market / after-hours trades), saved in bot-trades.json so it survives a restart
+  function stopLevel(o) {
+    const sl = openStop(o.symbol); if (sl) return +sl.stop_price;
+    const w = reasons[o.client_order_id]; if (w && w.softStop) return w.softStop;
+    const mt = meta(o.client_order_id); return mt ? rnd(+o.limit_price - mt.r, -1) : null;
+  }
+  function setSoftStop(o, price) { const w = reasons[o.client_order_id] || (reasons[o.client_order_id] = { t: Date.parse(o.submitted_at) || Date.now(), sym: o.symbol }); w.softStop = price; saveReasons(); }
+  // a sell that works in every session: market order in regular hours, else a limit order a little under the bid
+  async function sellOrder(sym, qty, cid, ses = sessionNow()) {
+    const body = { symbol: sym, qty: String(qty), side: 'sell', type: 'market', time_in_force: 'day', client_order_id: cid };
+    if (ses !== 'regular') {
+      let bid = 0; try { const q = await call('GET', `${DATA}/v2/stocks/${sym}/quotes/latest?feed=${getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip'}`); bid = +q.quote.bp; } catch {}
+      const s = engine.S.get(sym), ref = bid > 0 ? bid : s && s.price ? s.price : 0;
+      if (!(ref > 0)) throw new Error('no price to sell at');
+      Object.assign(body, { type: 'limit', limit_price: String(rnd(ref * 0.99, -1)), extended_hours: true });
+    }
+    const r = await call('POST', `${PAPER}/v2/orders`, body); st.orders.push(r); return r;
+  }
+  // sell a whole position now: cancel the bot's open sells on it first (its stop, or an earlier exit that didn't fill)
+  const exiting = new Map();
+  async function sellNow(sym, qty, reason, tag = '') {
+    if (Date.now() - (exiting.get(sym) || 0) < 15e3) return; // one try every 15 seconds
+    exiting.set(sym, Date.now());
+    const open = [];
+    for (const o of st.orders) for (const x of [o, ...(o.legs || [])]) if (x.symbol === sym && x.side === 'sell' && OPEN.includes(x.status)) open.push(x);
+    if (open.length) { await Promise.all(open.map(x => call('DELETE', `${PAPER}/v2/orders/${x.id}`).catch(() => {}))); await sleep(1200); }
+    try { const r = await sellOrder(sym, qty, XTAG + tag + sym + '-' + Date.now()); note(`Sold ${qty} ${sym} (${reason})${r.type === 'limit' ? ` with a limit at $${r.limit_price}` : ''}`, 'sell'); }
+    catch (e) { note(`Could not sell ${sym}: ${e.message}`, 'err'); }
+    setTimeout(refresh, 1500);
+  }
+  // the bot's own watch over every position it holds, every 2 seconds:
+  //  - outside regular hours Alpaca won't trigger stops, so the bot sells when the price reaches the stop (or a fixed target)
+  //  - a pre-market trade still held at 9:30 gets a real stop order at Alpaca
+  async function guard() {
+    const ses = sessionNow(); if (!ses) return;
+    for (const p of st.positions) {
+      const sym = p.symbol, held = +p.qty; if (!(held > 0)) continue;
+      const o = st.orders.filter(o => o.symbol === sym && o.client_order_id.startsWith(TAG) && +o.filled_qty > 0).sort((a, b) => Date.parse(b.filled_at || 0) - Date.parse(a.filled_at || 0))[0];
+      if (!o) continue; // not the bot's
+      const s = engine.S.get(sym), price = s && s.price ? s.price : +p.current_price, sl = openStop(sym), mt = meta(o.client_order_id), lv = stopLevel(o);
+      if (ses === 'regular') {
+        if (!sl && mt && mt.ext && lv != null && !OPENSELL(sym) && Date.now() - (exiting.get(sym) || 0) > 15e3) {
+          if (price <= lv) { await sellNow(sym, held, `stop $${lv} hit`, 'stop-'); continue; }
+          try { const r = await call('POST', `${PAPER}/v2/orders`, { symbol: sym, qty: String(held), side: 'sell', type: 'stop', stop_price: String(lv), time_in_force: 'gtc', client_order_id: STAG + sym + '-' + Date.now() }); st.orders.push(r); note(`Market open: put ${sym}'s stop at $${lv} with Alpaca`); }
+          catch (e) { note(`Couldn't place ${sym} stop: ${e.message}`, 'err'); }
+        }
+        continue; // in regular hours Alpaca's stop does the job
+      }
+      if (lv != null && price <= lv) { await sellNow(sym, held, `stop $${lv} hit, ${SESSION_NAME[ses]}`, 'stop-'); continue; }
+      if (mt && mt.m === 'off' && price >= mt.t) { await sellNow(sym, held, `target $${mt.t} hit, ${SESSION_NAME[ses]}`, 'tgt-'); continue; }
+      if (!mt) { // a regular-hours bracket trade still open after 16:00: its target too
+        const tp = (o.legs || []).find(l => l.type === 'limit');
+        if (tp && OPEN.includes(tp.status) && price >= +tp.limit_price) await sellNow(sym, held, `target $${tp.limit_price} hit, ${SESSION_NAME[ses]}`, 'tgt-');
+      }
+    }
+  }
+  const OPENSELL = sym => st.orders.some(o => [o, ...(o.legs || [])].some(x => x.symbol === sym && x.side === 'sell' && x.type !== 'stop' && OPEN.includes(x.status)));
   // move a stop: replace it in place, or if Alpaca won't, cancel it and put in a fresh one
   async function moveStop(sl, sym, qty, price) {
     const cid = STAG + sym + '-' + Date.now();
@@ -265,10 +360,13 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   async function trailStops() {
     for (const o of st.orders) {
       const mt = meta(o.client_order_id);
-      if (!mt || !o.client_order_id.startsWith(TAG) || !(+o.filled_qty > 0) || o.status !== 'filled') continue;
+      if (!mt || mt.m === 'off' || !o.client_order_id.startsWith(TAG) || !(+o.filled_qty > 0) || o.status !== 'filled') continue;
       const sym = o.symbol, pos = st.positions.find(p => p.symbol === sym), sl = openStop(sym), s = engine.S.get(sym);
-      if (!pos || !sl || sl.status === 'pending_replace' || Date.now() - (lastMove.get(sym) || 0) < 10e3) continue;
-      const price = s && s.price ? s.price : +pos.current_price, entry = +o.filled_avg_price, held = +pos.qty, cur = +sl.stop_price;
+      // a trade with no stop order is one the bot guards itself (pre-market / after-hours): it moves its own level
+      if (!pos || (sl && sl.status === 'pending_replace') || Date.now() - (lastMove.get(sym) || 0) < 10e3 || Date.now() - (exiting.get(sym) || 0) < 15e3) continue;
+      if (!sl && !mt.ext) continue;
+      if (OPENSELL(sym)) continue; // a sell is already working (half at target, or an exit)
+      const price = s && s.price ? s.price : +pos.current_price, entry = +o.filled_avg_price, held = +pos.qty, cur = sl ? +sl.stop_price : stopLevel(o);
       const halfDone = held < +o.filled_qty;
       let want = cur, why = '', qty = held;
       if (price >= entry + mt.r) { const be = rnd(entry + tick(entry), 1); if (be > want) { want = be; why = 'breakeven'; } }
@@ -279,9 +377,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
           qty = held - Math.floor(held / 2);
           want = Math.max(want, rnd(entry + tick(entry), 1));
           lastMove.set(sym, Date.now());
-          await moveStop(sl, sym, qty, want);
+          if (sl) await moveStop(sl, sym, qty, want); else setSoftStop(o, want);
           const half = held - qty;
-          await call('POST', `${PAPER}/v2/orders`, { symbol: sym, qty: String(half), side: 'sell', type: 'market', time_in_force: 'day', client_order_id: XTAG + 'half-' + sym + '-' + Date.now() });
+          await sellOrder(sym, half, XTAG + 'half-' + sym + '-' + Date.now());
           note(`${sym} hit its target: sold ${half} shares, trailing the other ${qty} with the stop at $${want}`, 'sell');
           setTimeout(refresh, 1500);
           continue;
@@ -293,8 +391,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       if (want >= cur + tick(cur) && want < price) {
         lastMove.set(sym, Date.now());
         try {
-          await moveStop(sl, sym, held, want);
-          note(`Moved ${sym} stop up to $${want} (${why})`, 'info');
+          if (sl) await moveStop(sl, sym, held, want); else setSoftStop(o, want);
+          note(`Moved ${sym} stop up to $${want} (${why})${sl ? '' : ', held by the bot'}`, 'info');
         } catch (err) { note(`Couldn't move ${sym} stop: ${err.message}`, 'err'); }
       }
     }
@@ -311,7 +409,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     for (const r of held) {
       const p = st.positions.find(p => p.symbol === r.sym); if (!p) continue;
       const qty = Math.min(r.held, +p.qty_available || +p.qty);
-      try { await call('POST', `${PAPER}/v2/orders`, { symbol: r.sym, qty: String(qty), side: 'sell', type: 'market', time_in_force: 'day', client_order_id: XTAG + r.sym + '-' + Date.now() }); note(`Sold ${qty} ${r.sym} (${reason})`, 'sell'); }
+      try { const o = await sellOrder(r.sym, qty, XTAG + r.sym + '-' + Date.now()); exiting.set(r.sym, Date.now()); note(`Sold ${qty} ${r.sym} (${reason})${o.type === 'limit' ? ` with a limit at $${o.limit_price}` : ''}`, 'sell'); }
       catch (e) { note(`Could not sell ${r.sym}: ${e.message}`, 'err'); }
     }
     if (!open.length && !held.length && !only) note(`Nothing to close (${reason})`);
@@ -327,6 +425,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
 
   let scanning = false;
   setInterval(() => { if (scanning) return; scanning = true; scan().catch(e => note('Error: ' + e.message, 'err')).finally(() => { scanning = false; }); }, 2000);
+  let guarding = false;
+  setInterval(() => { if (guarding || !ready() || !st.positions.length) return; guarding = true; guard().catch(e => note('Stop watch error: ' + e.message, 'err')).finally(() => { guarding = false; }); }, 2000);
   let lastFlat = '', warned = false, trailing = false;
   setInterval(async () => {
     const c = cfg();
@@ -340,9 +440,13 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     st.lastPnl = sum.pnl;
     timeStops(c);
     if (!trailing) { trailing = true; trailStops().catch(e => note('Trailing stop error: ' + e.message, 'err')).finally(() => { trailing = false; }); }
-    // sell everything 10 minutes before the close so nothing is held overnight
-    const { min } = etParts(Date.now()), day = new Date().toISOString().slice(0, 10);
-    if (st.clock && st.clock.is_open && min >= 950 && lastFlat !== day) { lastFlat = day; flatten('end of day'); }
+    // sell everything 10 minutes before the last session it trades ends, so nothing is held overnight
+    // (an after-hours limit sell that hasn't filled is tried again, lower, every 15 seconds until it does)
+    const { min } = etParts(Date.now()), day = etDay(Date.now()), ses = sessionNow(min);
+    if (ses && min >= flatAt(c)) {
+      if (lastFlat !== day) { lastFlat = day; flatten('end of day'); }
+      else for (const r of sum.rows) if (r.held > 0) { const p = st.positions.find(p => p.symbol === r.sym); if (p) sellNow(r.sym, +p.qty, 'end of day, again').catch(() => {}); }
+    }
   }, 5000);
   if (cfg().on) setTimeout(() => cleanup().catch(() => {}), 5000);
 
@@ -367,6 +471,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
         if (seen.has(x.id) || !(+x.filled_qty > 0)) continue; seen.add(x.id);
         fills.push({ sym: x.symbol, t: Date.parse(x.filled_at), side: x.side, qty: +x.filled_qty, price: +x.filled_avg_price, entry: x === o && o.client_order_id.startsWith(TAG) ? o : null,
           how: x.client_order_id && x.client_order_id.startsWith(STAG) ? 'moved stop' : x.client_order_id && x.client_order_id.includes('-half-') ? 'half at target'
+            : x.client_order_id && x.client_order_id.startsWith(XTAG + 'stop-') ? 'stop (held by bot)' : x.client_order_id && x.client_order_id.startsWith(XTAG + 'tgt-') ? 'target'
             : x === o ? (o.client_order_id.startsWith(XTAG) ? 'bot exit' : '') : x.type === 'stop' ? 'stop' : 'target' });
       }
     }
@@ -388,7 +493,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     }
     const data = trades.map(t => {
       const closed = t.sold >= t.qty, pnl = closed ? t.cash : null, risk = t.stop != null ? (t.entry - t.stop) * t.qty : null;
-      return { why: reasons[t.cid] || null, sym: t.sym, day: t.day, in: t.in, out: closed ? t.out : null, qty: t.qty, entry: t.entry, exit: closed ? (t.cash + t.qty * t.entry) / t.qty : null,
+      const w = reasons[t.cid];
+      return { why: w && w.price != null ? w : null, session: (w && w.session) || sessionOf(etParts(t.in).min), sym: t.sym, day: t.day, in: t.in, out: closed ? t.out : null, qty: t.qty, entry: t.entry, exit: closed ? (t.cash + t.qty * t.entry) / t.qty : null,
         stop: t.stop, target: t.target, pnl, r: pnl != null && risk > 0 ? pnl / risk : null, how: closed ? t.how : 'open' };
     });
     histCache = { at: Date.now(), data };
@@ -425,7 +531,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     let lastKey = '';
     for (let i = 0; i < raw.length; i++) {
       const t = raw[i].time * 1000, min = etParts(t).min;
-      if (etDay(t) !== today || min < 570 || min >= 960) continue;
+      if (etDay(t) !== today || min < 240 || min >= 1200) continue;
       const m = indicators(oneMinute(raw.slice(0, i + 1), c.candle));
       const d = strat.check(m, { price: raw[i].close }, c.candle);
       if (d.skip === 'no cross' || d.skip === 'not enough candles') continue;
@@ -433,10 +539,11 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       let reason = d.skip || 'Setup passed: the bot would have bought here if it was in its 30 stocks and under its daily limits', ok = !d.skip;
       if (ok && (min < c.startET || min >= c.endET)) { ok = false; reason = 'Setup passed, but outside the bot\'s trading hours'; }
       else if (ok && c.universe === 'movers' && pctUp < c.minChg) { ok = false; reason = `Setup passed, but it was only up ${pctUp.toFixed(1)}% then (needs ${c.minChg}%+)`; }
+      else if (ok && d.entry > 0 && (d.entry - d.stop) / d.entry > 0.08) { ok = false; reason = `Setup passed, but the stop would have been ${((d.entry - d.stop) / d.entry * 100).toFixed(1)}% below the price (the bot skips anything over 8%: the low of day was too far down)`; }
       const key = String(cur.time); // one line per candle
       if (key === lastKey) continue;
       lastKey = key;
-      out.crosses.push({ t, ok, reason, price: raw[i].close, ema: cur.ema, vwap: cur.vwap, up: pctUp });
+      out.crosses.push({ t, ok, reason, price: raw[i].close, ema: cur.ema, vwap: cur.vwap, up: pctUp, session: sessionOf(min) });
     }
     return out;
   }
@@ -471,6 +578,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
         if (k === 'candle') c[k] = +v === 1 ? 1 : 5;
         if (k === 'watchlist' && typeof v === 'string') c[k] = v.toUpperCase().slice(0, 300);
       }
+      // Alpaca trades 4:00 to 20:00 New York (pre-market, regular, after-hours)
+      c.startET = Math.min(Math.max(c.startET, 240), 1195); c.endET = Math.min(Math.max(c.endET, c.startET + 5), 1200);
       if (b.action === 'on') {
         if (!ready()) { json(res, 400, { error: why() }); return true; }
         c.on = true; note('Bot switched on'); cleanup().catch(() => {});
@@ -482,7 +591,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     if (Date.now() - st.at > 3000) await refresh();
     const sum = summary();
     json(res, 200, { settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
-      ready: !!ready(), why: why(), error: st.error, open: !!(st.clock && st.clock.is_open), equity: st.account ? +st.account.equity : null,
+      ready: !!ready(), why: why(), error: st.error, open: !!(st.clock && st.clock.is_open), session: sessionNow(), flatAt: flatAt(), equity: st.account ? +st.account.equity : null,
       pnl: sum.pnl, trades: sum.trades, rows: sum.rows,
       reasons: Object.fromEntries(st.orders.filter(o => reasons[o.client_order_id]).map(o => [o.client_order_id, reasons[o.client_order_id]])),
       orders: st.orders.slice(0, 50).map(o => ({ id: o.client_order_id, t: o.submitted_at, sym: o.symbol, side: o.side, qty: o.qty, filled: o.filled_qty, avg: o.filled_avg_price, limit: o.limit_price, status: o.status, exit: o.client_order_id.startsWith(XTAG),
