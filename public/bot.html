@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tapeline Bot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23ff7a2f%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=Roboto+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3f0,#121416);--panel:light-dark(#ffffff,#1a1d20);--panel2:light-dark(#ecebe7,#202428);--line:light-dark(#d9d7d1,#2c3136);
+--ink:light-dark(#15171a,#e9e7e2);--mute:light-dark(#5f646b,#9aa0a6);--up:light-dark(#0f8a4a,#35c47a);--down:light-dark(#c4252c,#ef5b61);--sig:light-dark(#d8560f,#ff7a2f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Schibsted Grotesk",system-ui,sans-serif}
+.num,td.n{font-family:"Roboto Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+td.n,th.n{text-align:right}
+.wrap{max-width:1180px;margin:0 auto;padding-inline:16px}
+header{border-bottom:1px solid var(--line);background:var(--panel)}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding-block:10px}
+h1{margin:0;font-size:21px;letter-spacing:-.02em;font-weight:700;white-space:nowrap}
+h1 b{color:var(--sig)}
+.grow{flex:1}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 14px;cursor:pointer;min-height:36px}
+button:hover{border-color:var(--mute)}
+button.primary{background:var(--up);border-color:var(--up);color:#fff;font-weight:700}
+button.stop{background:var(--down);border-color:var(--down);color:#fff;font-weight:700;font-size:15px;padding:8px 18px}
+button:disabled{opacity:.5;cursor:default}
+select,input,textarea{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;min-height:34px}
+textarea{width:100%;min-height:60px;resize:vertical}
+.badge{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--panel2);color:var(--mute);white-space:nowrap;font-weight:600}
+.badge.on{background:color-mix(in srgb,var(--up) 20%,transparent);color:var(--up)}
+.badge.off{background:var(--panel2);color:var(--mute)}
+.badge.paper{background:color-mix(in srgb,var(--sig) 18%,transparent);color:var(--sig)}
+main{padding-block:14px 48px;display:grid;gap:14px}
+h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tile .k{font-size:12px;color:var(--mute)}
+.tile .v{font:600 22px/1.2 "Roboto Mono",monospace;margin-top:4px}
+.tile .s{font-size:12px;color:var(--mute);margin-top:2px}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.msg{padding:10px 14px;border-radius:8px;background:color-mix(in srgb,var(--down) 14%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:860px){.grid2{grid-template-columns:1fr}}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--mute);font-weight:500}
+tbody tr:last-child td{border-bottom:0}
+.log{max-height:360px;overflow:auto;font-size:13px}
+.log div{padding:4px 0;border-bottom:1px solid var(--line);display:flex;gap:10px}
+.log .t{color:var(--mute);font-family:"Roboto Mono",monospace;flex:none}
+.log .buy{color:var(--up)}.log .sell{color:var(--sig)}.log .err{color:var(--down)}.log .skip{color:var(--mute)}
+form .row{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 14px;margin-bottom:12px}
+form label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--mute)}
+form label input,form label select{color:var(--ink)}
+.opt{flex-direction:row!important;align-items:flex-start;gap:8px!important;color:var(--ink)!important;font-size:14px!important}
+.opt small{display:block;color:var(--mute);font-size:12.5px}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 12px}
+legend{font-size:12.5px;color:var(--mute);padding:0 4px}
+.help{color:var(--mute);font-size:12.5px;margin:0 0 10px}
+#toast{position:fixed;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9}
+</style>
+<header><div class="wrap">
+  <h1>Tape<b>line</b> Bot</h1>
+  <span class="badge paper">PAPER MONEY</span>
+  <span class="badge off" id="state">Off</span>
+  <span class="grow"></span>
+  <button class="primary" id="startBtn">Start bot</button>
+  <button id="pauseBtn" title="No new trades. Open trades keep their stop and target.">Pause</button>
+  <button class="stop" id="stopBtn" title="Cancels the bot's orders and sells everything it holds, then switches it off">Stop and sell all</button>
+</div></header>
+<main class="wrap">
+  <div class="msg" id="warn" hidden></div>
+  <div class="tiles">
+    <div class="tile"><div class="k">Bot P&amp;L today</div><div class="v" id="pnl">–</div><div class="s" id="pnlS"></div></div>
+    <div class="tile"><div class="k">Trades today</div><div class="v" id="trades">–</div><div class="s" id="tradesS"></div></div>
+    <div class="tile"><div class="k">Paper account</div><div class="v" id="equity">–</div><div class="s">Alpaca paper equity</div></div>
+    <div class="tile"><div class="k">Trading window (UK)</div><div class="v" id="window">–</div><div class="s" id="mkt"></div></div>
+  </div>
+  <div class="card"><h2 id="stratName">Strategy</h2><p class="help" id="stratAbout" style="margin:0"></p></div>
+  <div class="grid2">
+    <div class="card"><h2>Holding now</h2><div class="tbl"><table><thead><tr><th>Stock</th><th class="n">Shares</th><th class="n">Price</th><th class="n">P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+    <div class="card"><h2>What the bot is doing</h2><div class="log" id="log"></div></div>
+  </div>
+  <div class="card"><h2>Orders today</h2><div class="tbl"><table><thead><tr><th>Time (UK)</th><th>Stock</th><th>Side</th><th class="n">Shares</th><th class="n">Filled at</th><th>Status</th><th class="n">Stop</th><th class="n">Target</th></tr></thead><tbody id="orders"></tbody></table></div></div>
+  <form class="card" id="setForm">
+    <h2>Bot settings</h2>
+    <p class="help">These are saved straight away when you press Save, even while the bot is running.</p>
+    <fieldset><legend>Stocks to watch</legend>
+      <label class="opt"><input type="radio" name="universe" value="movers"><span>Tapeline's top movers<small>Up at least the % below today, with the relative volume below.</small></span></label>
+      <label class="opt"><input type="radio" name="universe" value="active"><span>Any active stock in my price range<small>Any stock with 2x+ relative volume, up or down on the day.</small></span></label>
+      <label class="opt"><input type="radio" name="universe" value="watchlist"><span>Only my watchlist<small>Type tickers below, separated by spaces or commas.</small></span></label>
+      <textarea id="watchlist" placeholder="e.g. RKLB QBTS SOUN" spellcheck="false"></textarea>
+    </fieldset>
+    <div class="row">
+      <label>Risk per trade ($)<input type="number" name="risk" min="1" step="1"></label>
+      <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
+      <label>Stop for the day after losing ($)<input type="number" name="maxLoss" min="1" step="1"></label>
+      <label>Most to spend on one trade ($)<input type="number" name="maxPos" min="10" step="100"></label>
+    </div>
+    <div class="row">
+      <label>Start trading at (New York)<input type="time" id="startET"></label>
+      <label>Stop new trades at (New York)<input type="time" id="endET"></label>
+      <label>Sell if nothing happens after (minutes)<input type="number" name="timeStopMins" min="0" step="1"></label>
+      <label>Skip if the spread is over (%)<input type="number" name="maxSpread" min="0" step="0.1"></label>
+    </div>
+    <div class="row">
+      <label>Price from ($)<input type="number" name="minPrice" min="0" step="0.5"></label>
+      <label>Price up to ($)<input type="number" name="maxPrice" min="0" step="1"></label>
+      <label>Up at least (%) today<input type="number" name="minChg" min="0" step="1"></label>
+      <label>Relative volume at least (x)<input type="number" name="minRv" min="0" step="0.5"></label>
+      <label>Float under (millions, 0 = any)<input type="number" name="maxFloat" min="0" step="1"></label>
+      <label class="opt" style="align-self:end"><input type="checkbox" name="needNews"> Only stocks with news in the last 24 hours</label>
+    </div>
+    <p class="help">The bot always sells anything it still holds at 15:50 New York time (20:50 UK), so nothing is kept overnight. Every trade goes to Alpaca with its stop and target attached, so they stay in place even if Tapeline is closed.</p>
+    <button type="submit" class="primary" style="background:var(--sig);border-color:var(--sig)">Save settings</button>
+  </form>
+</main>
+<div id="toast"></div>
+<script>
+try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>v==null||!isFinite(v)?'–':(v<0?'-':v>0?'+':'')+'$'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const cls=v=>v>0?'pos':v<0?'neg':'';
+const px=v=>v==null||v===''?'–':(+v<1?(+v).toFixed(4):(+v).toFixed(2));
+const uk=ms=>new Date(ms).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',3500)}
+const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const toMin=v=>{const [h,m]=String(v).split(':').map(Number);return h*60+m};
+// New York minutes -> UK clock time today (handles the weeks when the clocks change on different dates)
+function nyToUk(m){const d=new Date(),off=z=>new Date(d.toLocaleString('en-US',{timeZone:z}))-new Date(d.toLocaleString('en-US',{timeZone:'UTC'}));const diff=Math.round((off('Europe/London')-off('America/New_York'))/60000);return hm(((m+diff)%1440+1440)%1440)}
+async function api(body){
+  const r=await fetch('/api/bot',body?{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:{'X-Tapeline':'1'}});
+  if(r.status===401){location.href='/login';return null}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Error '+r.status);return j;
+}
+let D=null,formFilled=false;
+function render(j){
+  D=j;const c=j.settings;
+  $('state').textContent=c.on?'Running':'Off';$('state').className='badge '+(c.on?'on':'off');
+  $('startBtn').disabled=c.on;$('pauseBtn').disabled=!c.on;
+  const warn=j.why||j.error;$('warn').hidden=!warn;$('warn').textContent=warn||'';
+  $('pnl').textContent=money(j.pnl);$('pnl').className='v '+cls(j.pnl);$('pnlS').textContent=`Stops for the day at -$${c.maxLoss}`;
+  $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=`$${c.risk} risk per trade`;
+  $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
+  $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=j.open?'US market open':'US market closed';
+  const st=j.strategies[c.strategy];if(st){$('stratName').textContent='Strategy: '+st.name;$('stratAbout').textContent=st.about}
+  $('rows').innerHTML=j.rows.length?j.rows.map(r=>`<tr><td><b>${esc(r.sym)}</b></td><td class="n">${r.held||'sold'}</td><td class="n">${r.held?px(r.price):'–'}</td><td class="n ${cls(r.pnl)}">${money(r.pnl)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No bot trades yet today</td></tr>';
+  $('orders').innerHTML=j.orders.length?j.orders.map(o=>{const sl=o.legs.find(l=>l.type==='stop'),tp=o.legs.find(l=>l.type==='limit');
+    return `<tr><td class="num">${o.t?uk(Date.parse(o.t)):''}</td><td><b>${esc(o.sym)}</b></td><td>${o.exit?'sell (bot exit)':esc(o.side)}</td><td class="n">${esc(o.qty)}</td><td class="n">${px(o.avg)}</td><td>${esc(o.status.replace(/_/g,' '))}</td><td class="n">${sl?px(sl.price)+(sl.status==='filled'?' hit':''):'–'}</td><td class="n">${tp?px(tp.price)+(tp.status==='filled'?' hit':''):'–'}</td></tr>`}).join(''):'<tr><td colspan="8" style="color:var(--mute)">No orders yet today</td></tr>';
+  $('log').innerHTML=j.log.length?j.log.map(l=>`<div class="${esc(l.kind)}"><span class="t">${uk(l.t)}</span><span>${esc(l.msg)}</span></div>`).join(''):'<div class="skip">Nothing yet. When the bot is running it writes every trade, and every setup it skips, here.</div>';
+  if(!formFilled){fill(c);formFilled=true}
+}
+function fill(c){
+  const f=$('setForm');
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])f.elements[k].value=c[k];
+  f.elements.needNews.checked=!!c.needNews;
+  for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
+  $('watchlist').value=c.watchlist||'';$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);
+}
+async function refresh(){try{render(await api())}catch(e){$('warn').hidden=false;$('warn').textContent='Can’t reach Tapeline: '+e.message+'. Is the Tapeline window still open?'}}
+async function act(action){try{render(await api({action}));toast(action==='on'?'Bot started (paper money)':action==='pause'?'Paused: no new trades':'Stopping: cancelling orders and selling')}catch(e){toast(e.message)}}
+$('startBtn').onclick=()=>act('on');
+$('pauseBtn').onclick=()=>act('pause');
+$('stopBtn').onclick=()=>act('stop');
+$('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])s[k]=f.elements[k].value;
+  s.needNews=f.elements.needNews.checked;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.watchlist=$('watchlist').value;
+  if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
+  try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
+refresh();setInterval(refresh,3000);
+</script>
