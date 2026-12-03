@@ -202,6 +202,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label>Price up to ($)<input type="number" name="maxPrice" min="0" step="1"></label>
       <label>Up at least (%) today<input type="number" name="minChg" min="0" step="1"></label>
       <label>Relative volume at least (x)<input type="number" name="minRv" min="0" step="0.5"></label>
+      <label title="Only buy a stock while it is one of this many biggest % gainers in your price range (with 100k+ shares traded today). 0 = off.">Only the top N gainers (0 = off)<input type="number" name="topGainers" min="0" step="1"></label>
       <label>Float under (millions, 0 = any)<input type="number" name="maxFloat" min="0" step="1"></label>
       <label class="opt" style="align-self:end"><input type="checkbox" name="needNews"> Only stocks with news in the last 24 hours</label>
     </div>
@@ -247,7 +248,7 @@ function render(j){
 }
 function fill(c){
   const f=$('setForm');
-  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])f.elements[k].value=c[k];
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers'])f.elements[k].value=c[k]??0;
   f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);f.elements.stopAt.value=c.stopAt||'third';
   for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
   for(const r of f.querySelectorAll('[name=trail]'))r.checked=r.value===c.trail;
@@ -259,7 +260,7 @@ $('startBtn').onclick=()=>act('on');
 $('pauseBtn').onclick=()=>act('pause');
 $('stopBtn').onclick=()=>act('stop');
 $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
-  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])s[k]=f.elements[k].value;
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers'])s[k]=f.elements[k].value;
   s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.stopAt=f.elements.stopAt.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};

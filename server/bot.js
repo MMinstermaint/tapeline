@@ -25,6 +25,7 @@ const DEFAULTS = {
   risk: 50, maxTrades: 5, maxLoss: 150, maxPos: 5000,
   startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK). Can run 4:00 (pre-market) to 20:00 (end of after-hours)
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
+  topGainers: 0,                       // only buy stocks that are one of the N biggest % gainers right now (0 = off)
   timeStopMins: 15, candle: 5,          // candle size in minutes: 1 or 5
   stopAt: 'third',                     // where the stop goes: 'third' (video: 1/3 of the move under the cross), 'half', 'lod' (just under the low of day)
   trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
@@ -178,15 +179,22 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   }
 
   // --- which stocks to watch ---
+  // the day's biggest % gainers right now, in the bot's price range, with at least 100k shares traded today
+  function gainerRanks(c) {
+    return new Map([...engine.S.values()].filter(s => s.price && s.prev && s.price >= c.minPrice && s.price <= c.maxPrice && (s.vol || 0) >= 1e5)
+      .sort((x, y) => y.price / y.prev - x.price / x.prev).map((s, i) => [s.sym, i + 1]));
+  }
   function candidates(c) {
     if (c.universe === 'watchlist') {
       const list = String(c.watchlist || '').toUpperCase().split(/[^A-Z.]+/).filter(Boolean);
       return list.map(sym => engine.S.get(sym)).filter(s => s && s.price && s.prev);
     }
+    const g = c.topGainers > 0 ? gainerRanks(c) : null;
     const minRv = c.universe === 'active' ? 2 : c.minRv, minChg = c.universe === 'active' ? -Infinity : c.minChg;
     return [...engine.S.values()].filter(s => s.price && s.prev && s.price >= c.minPrice && s.price <= c.maxPrice
       && (s.price / s.prev - 1) * 100 >= minChg && engine.rvol(s) >= minRv)
-      .sort((x, y) => engine.rvol(y) - engine.rvol(x)).slice(0, 30);
+      .sort((x, y) => engine.rvol(y) - engine.rvol(x)).slice(0, 30)
+      .filter(s => !g || (g.get(s.sym) || 1e9) <= c.topGainers);
   }
 
   // --- looking for setups, every 2 seconds while the bot is on and in its time window ---
@@ -527,6 +535,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       const needRv = c.universe === 'active' ? 2 : c.minRv;
       add('Relative volume', rv >= needRv, `${rv ? rv.toFixed(1) : '?'}x now (needs ${needRv}x+)`);
       const list = candidates(c), rank = list.findIndex(x => x.sym === sym);
+      if (c.topGainers > 0) { const g = gainerRanks(c).get(sym); add(`One of the top ${c.topGainers} gainers`, !!g && g <= c.topGainers, g ? `#${g} by % up right now` : 'Not ranked (under 100k shares traded today)'); }
       add('In the 30 stocks the bot watches', rank >= 0, rank >= 0 ? `#${rank + 1} by relative volume` : 'Not in the top 30 by relative volume right now');
     }
     if (c.maxFloat > 0) add('Float', s.float == null || s.float <= c.maxFloat * 1e6, s.float ? `${(s.float / 1e6).toFixed(1)}M (limit ${c.maxFloat}M)` : 'unknown (allowed)');
