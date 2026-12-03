@@ -20,17 +20,18 @@ const DEFAULTS = {
   risk: 50, maxTrades: 5, maxLoss: 150, maxPos: 5000,
   startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK)
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
-  timeStopMins: 15,
+  timeStopMins: 15, candle: 5,          // candle size in minutes: 1 or 5
   trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
 };
 
-// --- candles and indicators, worked out the same way as Tapeline's 1 minute chart ---
-// (VWAP restarts each New York day and includes premarket; the 9 EMA runs on 1 minute closes)
+// --- candles and indicators, worked out the same way as Tapeline's 1 and 5 minute charts ---
+// (VWAP restarts each New York day and includes premarket; the 9 EMA runs on the candle closes)
 const etDay = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-function oneMinute(bars) {
+function oneMinute(bars, mins = 1) {
+  const sec = mins * 60;
   const out = [];
   for (const b of bars) {
-    const t = Math.floor(b.time / 60) * 60, last = out[out.length - 1];
+    const t = Math.floor(b.time / sec) * sec, last = out[out.length - 1];
     if (last && last.time === t) { last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close; last.volume += b.volume; }
     else out.push({ time: t, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
   }
@@ -50,21 +51,23 @@ function indicators(m) {
 // Each gets (candles with vwap/ema, stock) and returns { entry, stop, target, unit } to buy, or { skip }.
 const STRATEGIES = {
   emaVwap: { name: '9 EMA / VWAP cross ("Fashionably Late")',
-    about: 'After a stock turns off its low of day and climbs back to VWAP, buys the moment the 1 minute 9 EMA crosses above VWAP. Target: one unit (low of day to the cross) above. Stop: a third of a unit below. Skips it if the 9 EMA went flat; sells if it goes nowhere for 15 minutes.',
-    check(c, s) {
+    about: 'After a stock turns off its low of day and climbs back to VWAP, buys the moment the 9 EMA crosses above VWAP. Target: one unit (low of day to the cross) above. Stop: a third of a unit below. Skips it if the 9 EMA went flat; sells if it goes nowhere for 15 minutes.',
+    check(c, s, mins = 1) {
       const n = c.length; if (n < 12) return { skip: 'not enough candles' };
+      // the same rules in minutes, so they mean the same on 1 and 5 minute candles
+      const bars = m => Math.max(2, Math.round(m / mins));
       const cur = c[n - 1], prev = c[n - 2];
       // the cross, as it happens (no waiting for the candle to close)
       if (!(prev.ema <= prev.vwap && cur.ema > cur.vwap)) return { skip: 'no cross' };
       // today's regular session low, and it came before the climb back
       const today = c.filter(b => b.day === cur.day && etMin(b.time * 1000) >= 570);
-      if (today.length < 10) return { skip: 'too early in the day' };
+      if (today.length < bars(10)) return { skip: 'too early in the day' };
       let lo = Infinity, loI = -1; today.forEach((b, i) => { if (b.low < lo) { lo = b.low; loI = i; } });
-      if (loI > today.length - 6) return { skip: 'low of day is too recent, no turn yet' };
+      if (loI > today.length - 1 - bars(5)) return { skip: 'low of day is too recent, no turn yet' };
       if (!(today[loI].vwap > lo)) return { skip: 'low was not under VWAP' };
       // a flat 9 EMA means the momentum stalled: it must have risen over the last 5 candles, most of them up
-      const e5 = c.slice(-6).map(b => b.ema); let ups = 0; for (let i = 1; i < e5.length; i++) if (e5[i] > e5[i - 1]) ups++;
-      if (ups < 4 || (e5[5] / e5[0] - 1) < 0.002) return { skip: '9 EMA flat into the cross' };
+      const k = mins >= 5 ? 3 : 5, e5 = c.slice(-(k + 1)).map(b => b.ema); let ups = 0; for (let i = 1; i < e5.length; i++) if (e5[i] > e5[i - 1]) ups++;
+      if (ups < k - 1 || (e5[k] / e5[0] - 1) < 0.002) return { skip: '9 EMA flat into the cross' };
       const entry = s.price, unit = entry - lo;
       if (!(entry >= cur.vwap)) return { skip: 'price under VWAP' };
       if (unit / entry < 0.01) return { skip: 'move off the low too small' };
@@ -148,9 +151,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     for (const s of candidates(c)) {
       if (st.busy.has(s.sym) || s.halted) continue;
       let bars; try { bars = await getBars(s.sym); } catch { continue; }
-      const m = indicators(oneMinute(bars));
+      const m = indicators(oneMinute(bars, c.candle));
       if (!m.length) continue;
-      const d = strat.check(m, s);
+      const d = strat.check(m, s, c.candle);
       if (d.skip) continue;
       const minute = m[m.length - 1].time;
       if (seenCross.get(s.sym) === minute) continue;
@@ -228,7 +231,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
   // For trades bought with a trailing stop:
   //  1. once the price is 1R up (R = what the trade risked per share), the stop goes to breakeven
   //  2. at the target: in "half" mode half the shares are sold there; from then on the stop trails
-  //     just under the 1 minute 9 EMA (the video's "is price holding the 9 EMA?"), only ever moving up
+  //     just under the 9 EMA on the bot's candle size (the video's "is price holding the 9 EMA?"), only ever moving up
   const OPEN = ['new', 'accepted', 'held', 'pending_new', 'pending_replace', 'partially_filled'];
   function openStop(sym) {
     for (const o of st.orders) for (const x of [o, ...(o.legs || [])]) if (x.symbol === sym && x.side === 'sell' && x.type === 'stop' && OPEN.includes(x.status)) return x;
@@ -271,7 +274,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
           continue;
         }
         let bars = []; try { bars = await getBars(sym); } catch {}
-        const m = indicators(oneMinute(bars)), e = m.length > 1 ? m[m.length - 2].ema : null; // last finished candle
+        const m = indicators(oneMinute(bars, cfg().candle)), e = m.length > 1 ? m[m.length - 2].ema : null; // last finished candle
         if (e) { const tr = rnd(e * 0.995, -1); if (tr > want && tr < price - tick(price)) { want = tr; why = 'trailing under the 9 EMA'; } }
       }
       if (want >= cur + tick(cur) && want < price) {
@@ -399,6 +402,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
         if (k === 'strategy' && STRATEGIES[v]) c[k] = v;
         if (k === 'universe' && ['movers', 'active', 'watchlist'].includes(v)) c[k] = v;
         if (k === 'trail' && ['off', 'half', 'trail'].includes(v)) c[k] = v;
+        if (k === 'candle') c[k] = +v === 1 ? 1 : 5;
         if (k === 'watchlist' && typeof v === 'string') c[k] = v.toUpperCase().slice(0, 300);
       }
       if (b.action === 'on') {
