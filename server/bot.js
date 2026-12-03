@@ -1,5 +1,5 @@
 // Tapeline bot: trades Tapeline's alerts on an Alpaca PAPER account only.
-// Every entry is a bracket order (entry + stop + target held by Alpaca), sized from a fixed dollar risk,
+// Every entry carries its stop (held by Alpaca), plus either a fixed target or a trailing stop the bot moves up; sized from a fixed dollar risk,
 // with daily limits and a Stop button that cancels the bot's orders and sells its positions.
 // Strategies are small functions that look at a live alert and the stock's state and return
 // { stop } to buy, or { skip: 'reason' }.
@@ -8,23 +8,30 @@ const { etParts } = require('./engine');
 const PAPER = 'https://paper-api.alpaca.markets'; // never the live endpoint
 const DATA = 'https://data.alpaca.markets';
 const TAG = 'tlb-';   // client order id prefix for bot entries
-const XTAG = 'tlbx-'; // bot exits (Stop button, end of day)
+const XTAG = 'tlbx-'; // bot exits (Stop button, end of day, half at target)
+const STAG = 'tlbs-'; // a stop the bot moved up (breakeven or trailing)
+const isBot = id => id.startsWith(TAG) || id.startsWith(XTAG) || id.startsWith(STAG);
+// trailing trades carry their starting risk per share, target and mode in the order id,
+// so the bot can pick them up again after a restart: tlb-SYM-time-r0.25-t6.10-mh
+const meta = id => { const m = /-r([\d.]+)-t([\d.]+)-m([th])$/.exec(id || ''); return m ? { r: +m[1], t: +m[2], m: m[3] === 'h' ? 'half' : 'trail' } : null; };
 
 const DEFAULTS = {
   on: false, strategy: 'emaVwap', universe: 'movers', watchlist: '',
   risk: 50, maxTrades: 5, maxLoss: 150, maxPos: 5000,
   startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK)
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
-  timeStopMins: 15,
+  timeStopMins: 15, candle: 5,          // candle size in minutes: 1 or 5
+  trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
 };
 
-// --- candles and indicators, worked out the same way as Tapeline's 1 minute chart ---
-// (VWAP restarts each New York day and includes premarket; the 9 EMA runs on 1 minute closes)
+// --- candles and indicators, worked out the same way as Tapeline's 1 and 5 minute charts ---
+// (VWAP restarts each New York day and includes premarket; the 9 EMA runs on the candle closes)
 const etDay = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-function oneMinute(bars) {
+function oneMinute(bars, mins = 1) {
+  const sec = mins * 60;
   const out = [];
   for (const b of bars) {
-    const t = Math.floor(b.time / 60) * 60, last = out[out.length - 1];
+    const t = Math.floor(b.time / sec) * sec, last = out[out.length - 1];
     if (last && last.time === t) { last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close; last.volume += b.volume; }
     else out.push({ time: t, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
   }
@@ -44,21 +51,23 @@ function indicators(m) {
 // Each gets (candles with vwap/ema, stock) and returns { entry, stop, target, unit } to buy, or { skip }.
 const STRATEGIES = {
   emaVwap: { name: '9 EMA / VWAP cross ("Fashionably Late")',
-    about: 'After a stock turns off its low of day and climbs back to VWAP, buys the moment the 1 minute 9 EMA crosses above VWAP. Target: one unit (low of day to the cross) above. Stop: a third of a unit below. Skips it if the 9 EMA went flat; sells if it goes nowhere for 15 minutes.',
-    check(c, s) {
+    about: 'After a stock turns off its low of day and climbs back to VWAP, buys the moment the 9 EMA crosses above VWAP. Target: one unit (low of day to the cross) above. Stop: a third of a unit below. Skips it if the 9 EMA went flat; sells if it goes nowhere for 15 minutes.',
+    check(c, s, mins = 1) {
       const n = c.length; if (n < 12) return { skip: 'not enough candles' };
+      // the same rules in minutes, so they mean the same on 1 and 5 minute candles
+      const bars = m => Math.max(2, Math.round(m / mins));
       const cur = c[n - 1], prev = c[n - 2];
       // the cross, as it happens (no waiting for the candle to close)
       if (!(prev.ema <= prev.vwap && cur.ema > cur.vwap)) return { skip: 'no cross' };
       // today's regular session low, and it came before the climb back
       const today = c.filter(b => b.day === cur.day && etMin(b.time * 1000) >= 570);
-      if (today.length < 10) return { skip: 'too early in the day' };
+      if (today.length < bars(10)) return { skip: 'too early in the day' };
       let lo = Infinity, loI = -1; today.forEach((b, i) => { if (b.low < lo) { lo = b.low; loI = i; } });
-      if (loI > today.length - 6) return { skip: 'low of day is too recent, no turn yet' };
+      if (loI > today.length - 1 - bars(5)) return { skip: 'low of day is too recent, no turn yet' };
       if (!(today[loI].vwap > lo)) return { skip: 'low was not under VWAP' };
       // a flat 9 EMA means the momentum stalled: it must have risen over the last 5 candles, most of them up
-      const e5 = c.slice(-6).map(b => b.ema); let ups = 0; for (let i = 1; i < e5.length; i++) if (e5[i] > e5[i - 1]) ups++;
-      if (ups < 4 || (e5[5] / e5[0] - 1) < 0.002) return { skip: '9 EMA flat into the cross' };
+      const k = mins >= 5 ? 3 : 5, e5 = c.slice(-(k + 1)).map(b => b.ema); let ups = 0; for (let i = 1; i < e5.length; i++) if (e5[i] > e5[i - 1]) ups++;
+      if (ups < k - 1 || (e5[k] / e5[0] - 1) < 0.002) return { skip: '9 EMA flat into the cross' };
       const entry = s.price, unit = entry - lo;
       if (!(entry >= cur.vwap)) return { skip: 'price under VWAP' };
       if (unit / entry < 0.01) return { skip: 'move off the low too small' };
@@ -96,7 +105,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
         call('GET', `${PAPER}/v2/positions`), call('GET', `${PAPER}/v2/account`),
         Date.now() - (st.clockAt || 0) > 60e3 ? call('GET', `${PAPER}/v2/clock`) : Promise.resolve(st.clock)]);
       if (clock !== st.clock) st.clockAt = Date.now();
-      Object.assign(st, { orders: orders.filter(o => o.client_order_id.startsWith(TAG) || o.client_order_id.startsWith(XTAG)), positions, account, clock, error: '', at: Date.now() });
+      Object.assign(st, { orders: orders.filter(o => isBot(o.client_order_id)), positions, account, clock, error: '', at: Date.now() });
     } catch (e) { st.error = e.message; }
   }
 
@@ -104,7 +113,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
   function summary() {
     const by = new Map();
     const fills = o => { const q = +o.filled_qty || 0; if (!q) return; const x = by.get(o.symbol) || { sym: o.symbol, held: 0, cash: 0, buys: 0 }; const v = q * +o.filled_avg_price; if (o.side === 'buy') { x.held += q; x.cash -= v; x.buys++; } else { x.held -= q; x.cash += v; } by.set(o.symbol, x); };
-    for (const o of st.orders) { fills(o); for (const l of o.legs || []) fills(l); }
+    const seen = new Set();
+    for (const o of st.orders) for (const x of [o, ...(o.legs || [])]) { if (seen.has(x.id)) continue; seen.add(x.id); fills(x); }
     let pnl = 0;
     const rows = [...by.values()].map(x => {
       const p = st.positions.find(p => p.symbol === x.sym);
@@ -141,9 +151,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     for (const s of candidates(c)) {
       if (st.busy.has(s.sym) || s.halted) continue;
       let bars; try { bars = await getBars(s.sym); } catch { continue; }
-      const m = indicators(oneMinute(bars));
+      const m = indicators(oneMinute(bars, c.candle));
       if (!m.length) continue;
-      const d = strat.check(m, s);
+      const d = strat.check(m, s, c.candle);
       if (d.skip) continue;
       const minute = m[m.length - 1].time;
       if (seenCross.get(s.sym) === minute) continue;
@@ -179,10 +189,14 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     if (!(dist > 0) || dist / entry > 0.08) return note(`${sym} crossed but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
     const qty = Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
     if (qty < 1) return note(`${sym} crossed but skipped: risk too small for one share`, 'skip');
-    const id = TAG + sym + '-' + Date.now();
-    const o = await call('POST', `${PAPER}/v2/orders`, { symbol: sym, qty: String(qty), side: 'buy', type: 'limit', limit_price: String(entry),
-      time_in_force: 'gtc', order_class: 'bracket', take_profit: { limit_price: String(target) }, stop_loss: { stop_price: String(stop) }, client_order_id: id });
-    note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target} (risk $${(qty * dist).toFixed(0)})`, 'buy');
+    const trailing = c.trail === 'half' || c.trail === 'trail';
+    const id = TAG + sym + '-' + Date.now() + (trailing ? `-r${+dist.toFixed(4)}-t${target}-m${c.trail === 'half' ? 'h' : 't'}` : '');
+    // fixed target: a bracket order (Alpaca holds the stop and the target). Trailing: the entry plus its stop only,
+    // and the bot moves that stop up and takes the target itself.
+    const body = { symbol: sym, qty: String(qty), side: 'buy', type: 'limit', limit_price: String(entry), time_in_force: 'gtc', client_order_id: id, stop_loss: { stop_price: String(stop) } };
+    if (trailing) body.order_class = 'oto'; else { body.order_class = 'bracket'; body.take_profit = { limit_price: String(target) }; }
+    const o = await call('POST', `${PAPER}/v2/orders`, body);
+    note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (risk $${(qty * dist).toFixed(0)})`, 'buy');
     st.orders.unshift(o);
     // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
     setTimeout(async () => {
@@ -199,15 +213,76 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     if (!(c.timeStopMins > 0)) return;
     for (const o of st.orders) {
       if (!o.client_order_id.startsWith(TAG) || o.status !== 'filled' || !o.filled_at || timedOut.has(o.id)) continue;
-      const legs = o.legs || [], tp = legs.find(l => l.type === 'limit'), sl = legs.find(l => l.type === 'stop');
-      if (!tp || !sl || (['filled', 'canceled'].includes(tp.status) && ['filled', 'canceled'].includes(sl.status))) continue;
-      if (tp.status === 'filled' || sl.status === 'filled') continue;
+      const legs = o.legs || [], tp = legs.find(l => l.type === 'limit'), sl = legs.find(l => l.type === 'stop'), mt = meta(o.client_order_id);
       if (Date.now() - Date.parse(o.filled_at) < c.timeStopMins * 60e3) continue;
-      const unit = (+tp.limit_price - +sl.stop_price) * 0.75, p = st.positions.find(p => p.symbol === o.symbol);
+      let unit;
+      if (mt) { const cur = openStop(o.symbol); if (!cur || +cur.stop_price >= +o.filled_avg_price) continue; unit = mt.r * 3; }
+      else { if (!tp || !sl || tp.status === 'filled' || sl.status === 'filled' || tp.status === 'canceled') continue; unit = (+tp.limit_price - +sl.stop_price) * 0.75; }
+      const p = st.positions.find(p => p.symbol === o.symbol);
       if (!p) continue;
       if (+p.current_price < +o.filled_avg_price + unit * 0.25) {
         timedOut.add(o.id);
         flatten(`no progress after ${c.timeStopMins} minutes`, o.symbol).catch(e => note('Time stop failed: ' + e.message, 'err'));
+      }
+    }
+  }
+
+  // --- trailing stop ---
+  // For trades bought with a trailing stop:
+  //  1. once the price is 1R up (R = what the trade risked per share), the stop goes to breakeven
+  //  2. at the target: in "half" mode half the shares are sold there; from then on the stop trails
+  //     just under the 9 EMA on the bot's candle size (the video's "is price holding the 9 EMA?"), only ever moving up
+  const OPEN = ['new', 'accepted', 'held', 'pending_new', 'pending_replace', 'partially_filled'];
+  function openStop(sym) {
+    for (const o of st.orders) for (const x of [o, ...(o.legs || [])]) if (x.symbol === sym && x.side === 'sell' && x.type === 'stop' && OPEN.includes(x.status)) return x;
+    return null;
+  }
+  // move a stop: replace it in place, or if Alpaca won't, cancel it and put in a fresh one
+  async function moveStop(sl, sym, qty, price) {
+    const cid = STAG + sym + '-' + Date.now();
+    try { const r = await call('PATCH', `${PAPER}/v2/orders/${sl.id}`, { qty: String(qty), stop_price: String(price), client_order_id: cid }); st.orders.push(r); return r; }
+    catch (e) {
+      await call('DELETE', `${PAPER}/v2/orders/${sl.id}`).catch(() => {});
+      await new Promise(r => setTimeout(r, 1200));
+      const r = await call('POST', `${PAPER}/v2/orders`, { symbol: sym, qty: String(qty), side: 'sell', type: 'stop', stop_price: String(price), time_in_force: 'gtc', client_order_id: cid });
+      st.orders.push(r); return r;
+    }
+  }
+  const lastMove = new Map(), reached = new Set();
+  async function trailStops() {
+    for (const o of st.orders) {
+      const mt = meta(o.client_order_id);
+      if (!mt || !o.client_order_id.startsWith(TAG) || !(+o.filled_qty > 0) || o.status !== 'filled') continue;
+      const sym = o.symbol, pos = st.positions.find(p => p.symbol === sym), sl = openStop(sym), s = engine.S.get(sym);
+      if (!pos || !sl || sl.status === 'pending_replace' || Date.now() - (lastMove.get(sym) || 0) < 10e3) continue;
+      const price = s && s.price ? s.price : +pos.current_price, entry = +o.filled_avg_price, held = +pos.qty, cur = +sl.stop_price;
+      const halfDone = held < +o.filled_qty;
+      let want = cur, why = '', qty = held;
+      if (price >= entry + mt.r) { const be = rnd(entry + tick(entry), 1); if (be > want) { want = be; why = 'breakeven'; } }
+      if (price >= mt.t) reached.add(o.id);
+      if (reached.has(o.id) || halfDone) {
+        // sell half at the target (first time only), keeping the stop on the rest
+        if (mt.m === 'half' && !halfDone && held >= 2) {
+          qty = held - Math.floor(held / 2);
+          want = Math.max(want, rnd(entry + tick(entry), 1));
+          lastMove.set(sym, Date.now());
+          await moveStop(sl, sym, qty, want);
+          const half = held - qty;
+          await call('POST', `${PAPER}/v2/orders`, { symbol: sym, qty: String(half), side: 'sell', type: 'market', time_in_force: 'day', client_order_id: XTAG + 'half-' + sym + '-' + Date.now() });
+          note(`${sym} hit its target: sold ${half} shares, trailing the other ${qty} with the stop at $${want}`, 'sell');
+          setTimeout(refresh, 1500);
+          continue;
+        }
+        let bars = []; try { bars = await getBars(sym); } catch {}
+        const m = indicators(oneMinute(bars, cfg().candle)), e = m.length > 1 ? m[m.length - 2].ema : null; // last finished candle
+        if (e) { const tr = rnd(e * 0.995, -1); if (tr > want && tr < price - tick(price)) { want = tr; why = 'trailing under the 9 EMA'; } }
+      }
+      if (want >= cur + tick(cur) && want < price) {
+        lastMove.set(sym, Date.now());
+        try {
+          await moveStop(sl, sym, held, want);
+          note(`Moved ${sym} stop up to $${want} (${why})`, 'info');
+        } catch (err) { note(`Couldn't move ${sym} stop: ${err.message}`, 'err'); }
       }
     }
   }
@@ -239,10 +314,11 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
 
   let scanning = false;
   setInterval(() => { if (scanning) return; scanning = true; scan().catch(e => note('Error: ' + e.message, 'err')).finally(() => { scanning = false; }); }, 2000);
-  let lastFlat = '', warned = false;
+  let lastFlat = '', warned = false, trailing = false;
   setInterval(async () => {
     const c = cfg();
-    if (!c.on) return;
+    // when paused or stopped, keep looking after anything the bot still holds (trailing stops, time stop, end of day)
+    if (!c.on && (!ready() || (!summary().rows.some(r => r.held > 0) && Date.now() - st.at < 60e3))) return;
     if (!ready()) { if (!warned) { note(why(), 'err'); warned = true; } return; }
     warned = false;
     await refresh();
@@ -250,6 +326,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     if (sum.pnl <= -c.maxLoss && st.lastPnl > -c.maxLoss) note(`Daily loss limit hit ($${(-sum.pnl).toFixed(0)}). No more trades today; open trades keep their stops.`, 'err');
     st.lastPnl = sum.pnl;
     timeStops(c);
+    if (!trailing) { trailing = true; trailStops().catch(e => note('Trailing stop error: ' + e.message, 'err')).finally(() => { trailing = false; }); }
     // sell everything 10 minutes before the close so nothing is held overnight
     const { min } = etParts(Date.now()), day = new Date().toISOString().slice(0, 10);
     if (st.clock && st.clock.is_open && min >= 950 && lastFlat !== day) { lastFlat = day; flatten('end of day'); }
@@ -266,7 +343,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     let until = '';
     for (let page = 0; page < 20; page++) {
       const list = await call('GET', `${PAPER}/v2/orders?status=closed&nested=true&limit=500&direction=desc&after=${new Date(Date.now() - 365 * 864e5).toISOString()}${until ? '&until=' + until : ''}`);
-      for (const o of list) if (o.client_order_id.startsWith(TAG) || o.client_order_id.startsWith(XTAG)) all.push(o);
+      for (const o of list) if (isBot(o.client_order_id)) all.push(o);
       if (list.length < 500) break;
       until = list[list.length - 1].submitted_at;
     }
@@ -276,19 +353,23 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
       for (const x of [o, ...(o.legs || [])]) {
         if (seen.has(x.id) || !(+x.filled_qty > 0)) continue; seen.add(x.id);
         fills.push({ sym: x.symbol, t: Date.parse(x.filled_at), side: x.side, qty: +x.filled_qty, price: +x.filled_avg_price, entry: x === o && o.client_order_id.startsWith(TAG) ? o : null,
-          how: x === o ? (o.client_order_id.startsWith(XTAG) ? 'bot exit' : '') : x.type === 'stop' ? 'stop' : 'target' });
+          how: x.client_order_id && x.client_order_id.startsWith(STAG) ? 'moved stop' : x.client_order_id && x.client_order_id.includes('-half-') ? 'half at target'
+            : x === o ? (o.client_order_id.startsWith(XTAG) ? 'bot exit' : '') : x.type === 'stop' ? 'stop' : 'target' });
       }
     }
     fills.sort((a, b) => a.t - b.t);
     const trades = [], open = new Map();
     for (const f of fills) {
       if (f.side === 'buy' && f.entry) {
-        const legs = f.entry.legs || [], sl = legs.find(l => l.type === 'stop'), tp = legs.find(l => l.type === 'limit');
-        const tr = { sym: f.sym, day: etDay(f.t), in: f.t, qty: f.qty, entry: f.price, stop: sl ? +sl.stop_price : null, target: tp ? +tp.limit_price : null, sold: 0, cash: -f.qty * f.price, out: null, how: '' };
+        const legs = f.entry.legs || [], sl = legs.find(l => l.type === 'stop'), tp = legs.find(l => l.type === 'limit'), mt = meta(f.entry.client_order_id);
+        const stop = mt ? +(+f.entry.limit_price - mt.r).toFixed(4) : sl ? +sl.stop_price : null;
+        const tr = { sym: f.sym, day: etDay(f.t), in: f.t, qty: f.qty, entry: f.price, stop, target: mt ? mt.t : tp ? +tp.limit_price : null, sold: 0, cash: -f.qty * f.price, out: null, how: '', trail: mt ? mt.m : '' };
         trades.push(tr); open.set(f.sym, tr);
       } else if (f.side === 'sell') {
         const tr = open.get(f.sym); if (!tr) continue;
-        tr.sold += f.qty; tr.cash += f.qty * f.price; tr.out = f.t; tr.how = f.how;
+        let how = f.how;
+        if (how === 'moved stop') how = f.price > tr.entry * 1.002 ? 'trailing stop' : 'breakeven stop';
+        tr.sold += f.qty; tr.cash += f.qty * f.price; tr.out = f.t; tr.how = tr.how ? tr.how + ', then ' + how : how;
         if (tr.sold >= tr.qty) open.delete(f.sym);
       }
     }
@@ -320,6 +401,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
         if (typeof DEFAULTS[k] === 'boolean') c[k] = !!v;
         if (k === 'strategy' && STRATEGIES[v]) c[k] = v;
         if (k === 'universe' && ['movers', 'active', 'watchlist'].includes(v)) c[k] = v;
+        if (k === 'trail' && ['off', 'half', 'trail'].includes(v)) c[k] = v;
+        if (k === 'candle') c[k] = +v === 1 ? 1 : 5;
         if (k === 'watchlist' && typeof v === 'string') c[k] = v.toUpperCase().slice(0, 300);
       }
       if (b.action === 'on') {

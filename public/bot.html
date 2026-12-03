@@ -117,7 +117,13 @@ legend{font-size:12.5px;color:var(--mute);padding:0 4px}
       <label class="opt"><input type="radio" name="universe" value="watchlist"><span>Only my watchlist<small>Type tickers below, separated by spaces or commas.</small></span></label>
       <textarea id="watchlist" placeholder="e.g. RKLB QBTS SOUN" spellcheck="false"></textarea>
     </fieldset>
+    <fieldset><legend>When a trade works (trailing stop)</legend>
+      <label class="opt"><input type="radio" name="trail" value="half"><span>Sell half at the target, trail the rest<small>At +1R the stop moves to breakeven. At the target half is sold, and the stop then follows the rest up just under the 9 EMA.</small></span></label>
+      <label class="opt"><input type="radio" name="trail" value="trail"><span>No fixed target, trail it all<small>Stop to breakeven at +1R. Once the target is reached, the stop follows the whole position up under the 9 EMA.</small></span></label>
+      <label class="opt"><input type="radio" name="trail" value="off"><span>Fixed target, no trailing<small>Exactly as in the video: sell everything at the target or the stop.</small></span></label>
+    </fieldset>
     <div class="row">
+      <label>Candle size<select name="candle"><option value="5">5 minute</option><option value="1">1 minute</option></select></label>
       <label>Risk per trade ($)<input type="number" name="risk" min="1" step="1"></label>
       <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
       <label>Stop for the day after losing ($)<input type="number" name="maxLoss" min="1" step="1"></label>
@@ -137,7 +143,7 @@ legend{font-size:12.5px;color:var(--mute);padding:0 4px}
       <label>Float under (millions, 0 = any)<input type="number" name="maxFloat" min="0" step="1"></label>
       <label class="opt" style="align-self:end"><input type="checkbox" name="needNews"> Only stocks with news in the last 24 hours</label>
     </div>
-    <p class="help">The bot always sells anything it still holds at 15:50 New York time (20:50 UK), so nothing is kept overnight. Every trade goes to Alpaca with its stop and target attached, so they stay in place even if Tapeline is closed.</p>
+    <p class="help">The bot always sells anything it still holds at 15:50 New York time (20:50 UK), so nothing is kept overnight. Every trade's stop is held by Alpaca, so it stays in place even if Tapeline is closed. Moving the stop up (trailing) needs Tapeline to be running.</p>
     <button type="submit" class="primary" style="background:var(--sig);border-color:var(--sig)">Save settings</button>
   </form>
 </main>
@@ -170,7 +176,7 @@ function render(j){
   $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=`$${c.risk} risk per trade`;
   $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
   $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=j.open?'US market open':'US market closed';
-  const st=j.strategies[c.strategy];if(st){$('stratName').textContent='Strategy: '+st.name;$('stratAbout').textContent=st.about}
+  const st=j.strategies[c.strategy];if(st){$('stratName').textContent='Strategy: '+st.name;$('stratAbout').textContent=`On ${c.candle} minute candles. `+st.about+' '+({half:'Trailing stop: on (sells half at the target, trails the rest).',trail:'Trailing stop: on (no fixed target, trails it all).',off:'Trailing stop: off (fixed target).'}[c.trail]||'')}
   $('rows').innerHTML=j.rows.length?j.rows.map(r=>`<tr><td><b>${esc(r.sym)}</b></td><td class="n">${r.held||'sold'}</td><td class="n">${r.held?px(r.price):'–'}</td><td class="n ${cls(r.pnl)}">${money(r.pnl)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No bot trades yet today</td></tr>';
   $('orders').innerHTML=j.orders.length?j.orders.map(o=>{const sl=o.legs.find(l=>l.type==='stop'),tp=o.legs.find(l=>l.type==='limit');
     return `<tr><td class="num">${o.t?uk(Date.parse(o.t)):''}</td><td><b>${esc(o.sym)}</b></td><td>${o.exit?'sell (bot exit)':esc(o.side)}</td><td class="n">${esc(o.qty)}</td><td class="n">${px(o.avg)}</td><td>${esc(o.status.replace(/_/g,' '))}</td><td class="n">${sl?px(sl.price)+(sl.status==='filled'?' hit':''):'–'}</td><td class="n">${tp?px(tp.price)+(tp.status==='filled'?' hit':''):'–'}</td></tr>`}).join(''):'<tr><td colspan="8" style="color:var(--mute)">No orders yet today</td></tr>';
@@ -180,8 +186,9 @@ function render(j){
 function fill(c){
   const f=$('setForm');
   for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])f.elements[k].value=c[k];
-  f.elements.needNews.checked=!!c.needNews;
+  f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);
   for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
+  for(const r of f.querySelectorAll('[name=trail]'))r.checked=r.value===c.trail;
   $('watchlist').value=c.watchlist||'';$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);
 }
 async function refresh(){try{render(await api())}catch(e){$('warn').hidden=false;$('warn').textContent='Can’t reach Tapeline: '+e.message+'. Is the Tapeline window still open?'}}
@@ -191,7 +198,7 @@ $('pauseBtn').onclick=()=>act('pause');
 $('stopBtn').onclick=()=>act('stop');
 $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
   for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])s[k]=f.elements[k].value;
-  s.needNews=f.elements.needNews.checked;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.watchlist=$('watchlist').value;
+  s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
 refresh();setInterval(refresh,3000);
