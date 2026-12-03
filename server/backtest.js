@@ -7,6 +7,7 @@
 // Fills: entry at the close of the 1 minute bar the cross happens in, plus slippage. If a bar touches both the
 // stop and the target, the stop is assumed to have come first (the cautious choice).
 const { STRATEGIES, oneMinute } = require('./bot');
+const { expectedFrac } = require('./engine');
 
 const DATA = 'https://data.alpaca.markets';
 const PAPER = 'https://paper-api.alpaca.markets';
@@ -201,7 +202,7 @@ function startBacktest({ getSettings, log }) {
               const one = b[p.sym]; if (!one || one.length < 30) continue;
               stocks++;
               const own = one.filter(x => etDay(x.time * 1000) === day);
-              series.push({ sym: p.sym, prev: p.prev, ts: own.map(x => x.time), c: own.map(x => x.close) });
+              let cum = 0; series.push({ sym: p.sym, prev: p.prev, avgVol: p.avgVol, ts: own.map(x => x.time), c: own.map(x => x.close), cv: own.map(x => (cum += x.volume)) });
               const pick = { ...p, day }, prep = { 1: prepare(one, 1), 5: prepare(one, 5) };
               for (const r of results) { const x = replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1] }, prep[r.candle]); r.trades.push(...x); dayTrades.push(...x); }
               await new Promise(r => setImmediate(r));
@@ -217,6 +218,9 @@ function startBacktest({ getSettings, log }) {
                 up.sort((a, b) => b[1] - a[1]); rankCache.set(tr.t, new Map(up.map(([sym], i) => [sym, i + 1])));
               }
               tr.liveRank = rankCache.get(tr.t).get(tr.sym) || 99;
+              // relative volume at the buy, worked out the way the scanner does: today's volume so far vs the usual by this time
+              const S = series.find(z => z.sym === tr.sym), k = S ? S.ts.findIndex(x => x * 1000 > tr.t) : -1, cv = S ? S.cv[(k < 0 ? S.cv.length : k) - 1] : null;
+              tr.rv = S && S.avgVol && cv ? cv / (S.avgVol * expectedFrac(tr.t)) : null;
             }
           }
           done++;
@@ -239,7 +243,7 @@ function startBacktest({ getSettings, log }) {
         // top 5 gainers only, $1-$20, on the current settings (5 minute candles, fixed target, stop under the low of day)
         topTests: ['early', 'all'].flatMap(hours => {
           const src = results.find(r => r.test && r.stop === 'lod' && r.hours === hours).trades.filter(x => x.price >= 1 && x.price <= 20);
-          return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['live10', x => x.liveRank <= 10], ['gap10', x => x.gapRank <= 10], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
+          return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['rv5', x => x.rv >= 5], ['live10rv5', x => x.liveRank <= 10 && x.rv >= 5], ['live5rv5', x => x.liveRank <= 5 && x.rv >= 5], ['live10', x => x.liveRank <= 10], ['gap10', x => x.gapRank <= 10], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
             .map(([pick, f]) => ({ hours, pick, ...stats(src.filter(f)) }));
         }),
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
