@@ -32,7 +32,14 @@ const DEFAULTS = {
 
 // --- candles and indicators, worked out the same way as Tapeline's 1 and 5 minute charts ---
 // (VWAP restarts each New York day and includes premarket; the 9 EMA runs on the candle closes)
-const etDay = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+// New York date of a time. Cached per hour (New York midnight always falls on the hour), because working out
+// a time zone is slow and indicators() asks for every candle
+const etDayCache = new Map();
+const etDay = ms => {
+  const h = Math.floor(ms / 3600e3); let d = etDayCache.get(h);
+  if (d === undefined) { d = new Date(h * 3600e3).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); if (etDayCache.size > 5000) etDayCache.clear(); etDayCache.set(h, d); }
+  return d;
+};
 function oneMinute(bars, mins = 1) {
   const sec = mins * 60;
   const out = [];
@@ -527,15 +534,25 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     if (c.needNews) add('News in the last 24 hours', !!(s.news && Date.now() - s.news.t < 24 * 3600e3), s.news ? s.news.text : 'No headline');
     if (s.halted) add('Not halted', false, 'Halted right now');
     if (summary().symbols.has(sym)) add('Not already traded today', false, 'The bot already traded it today (one trade per stock a day)');
-    // replay today's candles
+    // replay today's candles. Done in steps that hand back to the server every 20 minutes of data, and one check
+    // at a time, so a long day of candles never stalls the live bot or the web server.
     let raw = [];
     try { raw = oneMinute(await getBars(sym), 1); } catch (e) { out.error = 'Could not load its candles: ' + e.message; return out; }
     const strat = STRATEGIES[c.strategy] || STRATEGIES.emaVwap, today = etDay(Date.now());
-    let lastKey = '';
+    const firstToday = raw.findIndex(b => etDay(b.time * 1000) === today);
+    if (firstToday < 0) return out;
+    raw = raw.slice(Math.max(0, firstToday - 300)); // today plus a few hours before, to warm up the 9 EMA
+    const sec = c.candle * 60, C = oneMinute(raw, c.candle); // finished candles; the one being built is added per minute
+    let lastKey = '', k = 0;
     for (let i = 0; i < raw.length; i++) {
-      const t = raw[i].time * 1000, min = etParts(t).min;
+      if (i % 20 === 19) await new Promise(r => setImmediate(r));
+      const t = raw[i].time * 1000, min = etParts(t).min, bucket = Math.floor(raw[i].time / sec) * sec;
+      while (k < C.length && C[k].time < bucket) k++;
       if (etDay(t) !== today || min < 240 || min >= 1200) continue;
-      const m = indicators(oneMinute(raw.slice(0, i + 1), c.candle));
+      let j = i; while (j > 0 && Math.floor(raw[j - 1].time / sec) * sec === bucket) j--;
+      const m = indicators(C.slice(0, k).concat(oneMinute(raw.slice(j, i + 1), c.candle)));
+      const pv = m[m.length - 2], cv = m[m.length - 1];
+      if (!(pv && pv.ema <= pv.vwap && cv.ema > cv.vwap)) continue; // no cross on this candle: nothing to check
       const d = placeStop(strat.check(m, { price: raw[i].close }, c.candle), c);
       if (d.skip === 'no cross' || d.skip === 'not enough candles') continue;
       const cur = m[m.length - 1], pctUp = (raw[i].close / s.prev - 1) * 100;
@@ -551,12 +568,14 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     return out;
   }
 
+  let whyQueue = Promise.resolve();
   async function handle(req, res, p, readBody, json) {
     if (p === '/api/bot/why') {
       if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
       const sym = String(new URL(req.url, 'http://x').searchParams.get('sym') || '').toUpperCase().replace(/[^A-Z.]/g, '').slice(0, 8);
       if (!sym) { json(res, 400, { error: 'Type a ticker' }); return true; }
-      try { json(res, 200, await explain(sym)); } catch (err) { json(res, 500, { error: err.message }); }
+      const run = whyQueue.then(() => explain(sym)); whyQueue = run.catch(() => {}); // one check at a time
+      try { json(res, 200, await run); } catch (err) { json(res, 500, { error: err.message }); }
       return true;
     }
     if (p === '/api/bot/history') {
