@@ -239,7 +239,7 @@ function startBacktest({ getSettings, log }) {
         // top 5 gainers only, $1-$20, on the current settings (5 minute candles, fixed target, stop under the low of day)
         topTests: ['early', 'all'].flatMap(hours => {
           const src = results.find(r => r.test && r.stop === 'lod' && r.hours === hours).trades.filter(x => x.price >= 1 && x.price <= 20);
-          return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
+          return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['live10', x => x.liveRank <= 10], ['gap10', x => x.gapRank <= 10], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
             .map(([pick, f]) => ({ hours, pick, ...stats(src.filter(f)) }));
         }),
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
