@@ -12,6 +12,7 @@ const { startAlpaca } = require('./feeds/alpaca');
 const { startFloat } = require('./float');
 const { startUpdater } = require('./updater');
 const { startJournal } = require('./journal');
+const { startBot } = require('./bot');
 const VERSION = require('../package.json').version;
 /* global __UPDATE_REPO__ */
 const UPDATE_REPO = typeof __UPDATE_REPO__ !== 'undefined' ? __UPDATE_REPO__ : (process.env.UPDATE_REPO || '');
@@ -120,6 +121,10 @@ const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'applic
 // trade journal: logs to the file only, so it doesn't replace the scanner's status line
 const journal = startJournal({ dataDir, getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 
+// trading bot: Alpaca paper account only
+const bot = startBot({ engine, getSettings: () => settings, saveSettings: () => saveSettings(), getBars: sym => chartBars(sym),
+  log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
@@ -134,7 +139,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/update' || p === '/api/update/check') return json(res, 400, { error: 'The web version updates itself automatically.' });
   }
   if (await journal.handle(req, res, p, url)) return;
+  if (await bot.handle(req, res, p, readBody, json)) return;
   if (p === '/journal') p = '/journal.html';
+  if (p === '/bot') p = '/bot.html';
   if (p === '/api/settings') {
     // custom header blocks other websites from changing settings through your browser
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });

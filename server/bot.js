@@ -1,0 +1,295 @@
+// Tapeline bot: trades Tapeline's alerts on an Alpaca PAPER account only.
+// Every entry is a bracket order (entry + stop + target held by Alpaca), sized from a fixed dollar risk,
+// with daily limits and a Stop button that cancels the bot's orders and sells its positions.
+// Strategies are small functions that look at a live alert and the stock's state and return
+// { stop } to buy, or { skip: 'reason' }.
+const { etParts } = require('./engine');
+
+const PAPER = 'https://paper-api.alpaca.markets'; // never the live endpoint
+const DATA = 'https://data.alpaca.markets';
+const TAG = 'tlb-';   // client order id prefix for bot entries
+const XTAG = 'tlbx-'; // bot exits (Stop button, end of day)
+
+const DEFAULTS = {
+  on: false, strategy: 'emaVwap', universe: 'movers', watchlist: '',
+  risk: 50, maxTrades: 5, maxLoss: 150, maxPos: 5000,
+  startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK)
+  minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
+  timeStopMins: 15,
+};
+
+// --- candles and indicators, worked out the same way as Tapeline's 1 minute chart ---
+// (VWAP restarts each New York day and includes premarket; the 9 EMA runs on 1 minute closes)
+const etDay = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+function oneMinute(bars) {
+  const out = [];
+  for (const b of bars) {
+    const t = Math.floor(b.time / 60) * 60, last = out[out.length - 1];
+    if (last && last.time === t) { last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close; last.volume += b.volume; }
+    else out.push({ time: t, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
+  }
+  return out;
+}
+function indicators(m) {
+  let pv = 0, vv = 0, day = null, e = null;
+  return m.map(b => {
+    const d = etDay(b.time * 1000); if (d !== day) { day = d; pv = 0; vv = 0; }
+    pv += (b.high + b.low + b.close) / 3 * b.volume; vv += b.volume;
+    e = e == null ? b.close : e + (b.close - e) * 0.2; // 2/(9+1)
+    return { ...b, day: d, vwap: vv ? pv / vv : b.close, ema: e };
+  });
+}
+
+// --- strategies ---
+// Each gets (candles with vwap/ema, stock) and returns { entry, stop, target, unit } to buy, or { skip }.
+const STRATEGIES = {
+  emaVwap: { name: '9 EMA / VWAP cross ("Fashionably Late")',
+    about: 'After a stock turns off its low of day and climbs back to VWAP, buys the moment the 1 minute 9 EMA crosses above VWAP. Target: one unit (low of day to the cross) above. Stop: a third of a unit below. Skips it if the 9 EMA went flat; sells if it goes nowhere for 15 minutes.',
+    check(c, s) {
+      const n = c.length; if (n < 12) return { skip: 'not enough candles' };
+      const cur = c[n - 1], prev = c[n - 2];
+      // the cross, as it happens (no waiting for the candle to close)
+      if (!(prev.ema <= prev.vwap && cur.ema > cur.vwap)) return { skip: 'no cross' };
+      // today's regular session low, and it came before the climb back
+      const today = c.filter(b => b.day === cur.day && etMin(b.time * 1000) >= 570);
+      if (today.length < 10) return { skip: 'too early in the day' };
+      let lo = Infinity, loI = -1; today.forEach((b, i) => { if (b.low < lo) { lo = b.low; loI = i; } });
+      if (loI > today.length - 6) return { skip: 'low of day is too recent, no turn yet' };
+      if (!(today[loI].vwap > lo)) return { skip: 'low was not under VWAP' };
+      // a flat 9 EMA means the momentum stalled: it must have risen over the last 5 candles, most of them up
+      const e5 = c.slice(-6).map(b => b.ema); let ups = 0; for (let i = 1; i < e5.length; i++) if (e5[i] > e5[i - 1]) ups++;
+      if (ups < 4 || (e5[5] / e5[0] - 1) < 0.002) return { skip: '9 EMA flat into the cross' };
+      const entry = s.price, unit = entry - lo;
+      if (!(entry >= cur.vwap)) return { skip: 'price under VWAP' };
+      if (unit / entry < 0.01) return { skip: 'move off the low too small' };
+      return { entry, unit, stop: entry - unit / 3, target: entry + unit };
+    } },
+};
+const etMin = ms => etParts(ms).min;
+
+function startBot({ engine, getSettings, saveSettings, log, getBars }) {
+  const cfg = () => { const s = getSettings(); s.bot = Object.assign({}, DEFAULTS, s.bot || {}); return s.bot; };
+  const logs = [];
+  const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log('Bot: ' + msg); };
+  const st = { orders: [], positions: [], account: null, clock: null, error: '', at: 0, busy: new Set(), lastPnl: 0 };
+
+  const H = () => { const s = getSettings(); return { 'APCA-API-KEY-ID': s.alpacaKey, 'APCA-API-SECRET-KEY': s.alpacaSecret, 'Content-Type': 'application/json' }; };
+  async function call(method, url, body) {
+    let r;
+    try { r = await fetch(url, { method, headers: H(), body: body ? JSON.stringify(body) : undefined }); }
+    catch { throw new Error(`can't reach ${new URL(url).host}`); }
+    const text = await r.text();
+    if (r.status === 401 || r.status === 403) throw new Error('Alpaca paper trading rejected the keys. The bot only works with paper keys.');
+    if (!r.ok) { let m = text; try { m = JSON.parse(text).message || text; } catch {} throw new Error(`Alpaca ${r.status}: ${String(m).slice(0, 200)}`); }
+    return text ? JSON.parse(text) : null;
+  }
+  const ready = () => { const s = getSettings(); return s.feed === 'alpaca' && s.paper && s.alpacaKey && s.alpacaSecret; };
+  const why = () => { const s = getSettings(); return !(s.alpacaKey && s.alpacaSecret) ? 'Add your Alpaca keys in Settings.' : !s.paper ? 'The bot only trades paper accounts. Tick "These are paper trading keys" in Settings.' : s.feed !== 'alpaca' ? 'Switch Settings to Alpaca live data (the bot ignores the demo feed).' : ''; };
+
+  // today's bot orders (entries with their stop and target legs, plus bot exits), positions and account
+  function todayStart() { const d = new Date(); return new Date(d.getTime() - 20 * 3600e3).toISOString(); }
+  async function refresh() {
+    if (!ready()) return;
+    try {
+      const [orders, positions, account, clock] = await Promise.all([
+        call('GET', `${PAPER}/v2/orders?status=all&nested=true&limit=500&after=${todayStart()}`),
+        call('GET', `${PAPER}/v2/positions`), call('GET', `${PAPER}/v2/account`),
+        Date.now() - (st.clockAt || 0) > 60e3 ? call('GET', `${PAPER}/v2/clock`) : Promise.resolve(st.clock)]);
+      if (clock !== st.clock) st.clockAt = Date.now();
+      Object.assign(st, { orders: orders.filter(o => o.client_order_id.startsWith(TAG) || o.client_order_id.startsWith(XTAG)), positions, account, clock, error: '', at: Date.now() });
+    } catch (e) { st.error = e.message; }
+  }
+
+  // P&L of the bot's own trades today: money in minus money out, plus what it still holds at the current price
+  function summary() {
+    const by = new Map();
+    const fills = o => { const q = +o.filled_qty || 0; if (!q) return; const x = by.get(o.symbol) || { sym: o.symbol, held: 0, cash: 0, buys: 0 }; const v = q * +o.filled_avg_price; if (o.side === 'buy') { x.held += q; x.cash -= v; x.buys++; } else { x.held -= q; x.cash += v; } by.set(o.symbol, x); };
+    for (const o of st.orders) { fills(o); for (const l of o.legs || []) fills(l); }
+    let pnl = 0;
+    const rows = [...by.values()].map(x => {
+      const p = st.positions.find(p => p.symbol === x.sym);
+      const px = p ? +p.current_price : 0, held = Math.max(0, x.held), v = x.cash + held * px;
+      pnl += v; return { sym: x.sym, held, price: px, pnl: v };
+    });
+    const entries = st.orders.filter(o => o.client_order_id.startsWith(TAG));
+    const taken = entries.filter(o => +o.filled_qty > 0 || ['new', 'accepted', 'pending_new', 'partially_filled'].includes(o.status));
+    return { pnl, rows, trades: taken.length, symbols: new Set(taken.map(o => o.symbol)) };
+  }
+
+  // --- which stocks to watch ---
+  function candidates(c) {
+    if (c.universe === 'watchlist') {
+      const list = String(c.watchlist || '').toUpperCase().split(/[^A-Z.]+/).filter(Boolean);
+      return list.map(sym => engine.S.get(sym)).filter(s => s && s.price && s.prev);
+    }
+    const minRv = c.universe === 'active' ? 2 : c.minRv, minChg = c.universe === 'active' ? -Infinity : c.minChg;
+    return [...engine.S.values()].filter(s => s.price && s.prev && s.price >= c.minPrice && s.price <= c.maxPrice
+      && (s.price / s.prev - 1) * 100 >= minChg && engine.rvol(s) >= minRv)
+      .sort((x, y) => engine.rvol(y) - engine.rvol(x)).slice(0, 30);
+  }
+
+  // --- looking for setups, every 2 seconds while the bot is on and in its time window ---
+  const seenCross = new Map(); // stock -> minute of the last cross acted on, so one cross = one decision
+  async function scan() {
+    const c = cfg();
+    if (!c.on || !ready() || !st.clock || !st.clock.is_open) return;
+    const { min } = etParts(Date.now());
+    if (min < c.startET || min >= c.endET || min >= 945) return;
+    const sum = summary();
+    if (sum.pnl <= -c.maxLoss || sum.trades >= c.maxTrades) return;
+    const strat = STRATEGIES[c.strategy] || STRATEGIES.emaVwap;
+    for (const s of candidates(c)) {
+      if (st.busy.has(s.sym) || s.halted) continue;
+      let bars; try { bars = await getBars(s.sym); } catch { continue; }
+      const m = indicators(oneMinute(bars));
+      if (!m.length) continue;
+      const d = strat.check(m, s);
+      if (d.skip) continue;
+      const minute = m[m.length - 1].time;
+      if (seenCross.get(s.sym) === minute) continue;
+      seenCross.set(s.sym, minute);
+      // the setup is there: now the safety checks
+      const skip = r => note(`${s.sym} crossed but skipped: ${r}`, 'skip');
+      if (c.maxFloat > 0 && s.float != null && s.float > c.maxFloat * 1e6) { skip(`float ${(s.float / 1e6).toFixed(1)}M is over ${c.maxFloat}M`); continue; }
+      if (s.news && s.news.bad && Date.now() - s.news.t < 3 * 864e5) { skip('recent offering or dilution headline'); continue; }
+      if (c.needNews && !(s.news && Date.now() - s.news.t < 24 * 3600e3)) { skip('no news in the last 24 hours'); continue; }
+      const now = summary();
+      if (now.trades >= c.maxTrades) { skip(`already ${now.trades} trades today`); return; }
+      if (now.symbols.has(s.sym)) { skip('already traded it today'); continue; }
+      if (st.positions.some(p => p.symbol === s.sym)) { skip('already holding it'); continue; }
+      st.busy.add(s.sym);
+      try { await enter(s.sym, d, c); }
+      catch (e) { note(`Could not buy ${s.sym}: ${e.message}`, 'err'); }
+      finally { setTimeout(() => st.busy.delete(s.sym), 60e3); }
+    }
+  }
+
+  const tick = p => p >= 1 ? 0.01 : 0.0001;
+  const rnd = (p, dir) => { const t = tick(p); return +(dir > 0 ? Math.ceil(p / t - 1e-9) * t : Math.floor(p / t + 1e-9) * t).toFixed(p >= 1 ? 2 : 4); };
+
+  async function enter(sym, d, c) {
+    const q = await call('GET', `${DATA}/v2/stocks/${sym}/quotes/latest?feed=${getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip'}`);
+    const bid = +q.quote.bp, ask = +q.quote.ap;
+    if (!(bid > 0 && ask > 0)) return note(`${sym} crossed but skipped: no live quote`, 'skip');
+    const spread = (ask - bid) / ask * 100;
+    if (spread > c.maxSpread) return note(`${sym} crossed but skipped: spread ${spread.toFixed(1)}% is too wide`, 'skip');
+    const entry = rnd(Math.max(ask, d.entry) * 1.002, 1); // a touch over the ask so it fills straight away
+    const stop = rnd(Math.min(d.stop, entry - tick(entry)), -1), target = rnd(Math.max(d.target, entry + 2 * tick(entry)), 1);
+    const dist = entry - stop;
+    if (!(dist > 0) || dist / entry > 0.08) return note(`${sym} crossed but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
+    const qty = Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
+    if (qty < 1) return note(`${sym} crossed but skipped: risk too small for one share`, 'skip');
+    const id = TAG + sym + '-' + Date.now();
+    const o = await call('POST', `${PAPER}/v2/orders`, { symbol: sym, qty: String(qty), side: 'buy', type: 'limit', limit_price: String(entry),
+      time_in_force: 'gtc', order_class: 'bracket', take_profit: { limit_price: String(target) }, stop_loss: { stop_price: String(stop) }, client_order_id: id });
+    note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target} (risk $${(qty * dist).toFixed(0)})`, 'buy');
+    st.orders.unshift(o);
+    // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
+    setTimeout(async () => {
+      try { const x = await call('GET', `${PAPER}/v2/orders/${o.id}`); if (+x.filled_qty === 0 && !['filled', 'canceled', 'expired', 'rejected'].includes(x.status)) { await call('DELETE', `${PAPER}/v2/orders/${o.id}`); note(`${sym} didn't fill in 20 seconds, cancelled`, 'skip'); } }
+      catch (e) { note(`Couldn't check ${sym} entry: ${e.message}`, 'err'); }
+      refresh();
+    }, 20e3);
+  }
+
+  // time stop: a trade that hasn't gone anywhere after 15 minutes gets sold
+  // (the unit is worked out from its own stop and target: target - stop = 4/3 of a unit)
+  const timedOut = new Set();
+  function timeStops(c) {
+    if (!(c.timeStopMins > 0)) return;
+    for (const o of st.orders) {
+      if (!o.client_order_id.startsWith(TAG) || o.status !== 'filled' || !o.filled_at || timedOut.has(o.id)) continue;
+      const legs = o.legs || [], tp = legs.find(l => l.type === 'limit'), sl = legs.find(l => l.type === 'stop');
+      if (!tp || !sl || (['filled', 'canceled'].includes(tp.status) && ['filled', 'canceled'].includes(sl.status))) continue;
+      if (tp.status === 'filled' || sl.status === 'filled') continue;
+      if (Date.now() - Date.parse(o.filled_at) < c.timeStopMins * 60e3) continue;
+      const unit = (+tp.limit_price - +sl.stop_price) * 0.75, p = st.positions.find(p => p.symbol === o.symbol);
+      if (!p) continue;
+      if (+p.current_price < +o.filled_avg_price + unit * 0.25) {
+        timedOut.add(o.id);
+        flatten(`no progress after ${c.timeStopMins} minutes`, o.symbol).catch(e => note('Time stop failed: ' + e.message, 'err'));
+      }
+    }
+  }
+
+  // cancel every open bot order, then sell whatever the bot holds
+  async function flatten(reason, only) {
+    await refresh();
+    const open = [];
+    for (const o of st.orders) { if (only && o.symbol !== only) continue; if (!['filled', 'canceled', 'expired', 'rejected'].includes(o.status)) open.push(o); for (const l of o.legs || []) if (!['filled', 'canceled', 'expired', 'rejected'].includes(l.status)) open.push(l); }
+    await Promise.all(open.map(o => call('DELETE', `${PAPER}/v2/orders/${o.id}`).catch(() => {})));
+    const held = summary().rows.filter(r => r.held > 0 && (!only || r.sym === only));
+    if (held.length) await new Promise(r => setTimeout(r, 1500)); // let the cancels free up the shares
+    for (const r of held) {
+      const p = st.positions.find(p => p.symbol === r.sym); if (!p) continue;
+      const qty = Math.min(r.held, +p.qty_available || +p.qty);
+      try { await call('POST', `${PAPER}/v2/orders`, { symbol: r.sym, qty: String(qty), side: 'sell', type: 'market', time_in_force: 'day', client_order_id: XTAG + r.sym + '-' + Date.now() }); note(`Sold ${qty} ${r.sym} (${reason})`, 'sell'); }
+      catch (e) { note(`Could not sell ${r.sym}: ${e.message}`, 'err'); }
+    }
+    if (!open.length && !held.length && !only) note(`Nothing to close (${reason})`);
+    setTimeout(refresh, 2000);
+  }
+
+  // on start: cancel any entry left waiting from before a restart
+  async function cleanup() {
+    await refresh();
+    for (const o of st.orders) if (o.client_order_id.startsWith(TAG) && +o.filled_qty === 0 && ['new', 'accepted', 'pending_new'].includes(o.status) && Date.now() - Date.parse(o.created_at) > 60e3)
+      await call('DELETE', `${PAPER}/v2/orders/${o.id}`).then(() => note(`Cancelled an old unfilled order for ${o.symbol}`), () => {});
+  }
+
+  let scanning = false;
+  setInterval(() => { if (scanning) return; scanning = true; scan().catch(e => note('Error: ' + e.message, 'err')).finally(() => { scanning = false; }); }, 2000);
+  let lastFlat = '', warned = false;
+  setInterval(async () => {
+    const c = cfg();
+    if (!c.on) return;
+    if (!ready()) { if (!warned) { note(why(), 'err'); warned = true; } return; }
+    warned = false;
+    await refresh();
+    const sum = summary();
+    if (sum.pnl <= -c.maxLoss && st.lastPnl > -c.maxLoss) note(`Daily loss limit hit ($${(-sum.pnl).toFixed(0)}). No more trades today; open trades keep their stops.`, 'err');
+    st.lastPnl = sum.pnl;
+    timeStops(c);
+    // sell everything 10 minutes before the close so nothing is held overnight
+    const { min } = etParts(Date.now()), day = new Date().toISOString().slice(0, 10);
+    if (st.clock && st.clock.is_open && min >= 950 && lastFlat !== day) { lastFlat = day; flatten('end of day'); }
+  }, 5000);
+  if (cfg().on) setTimeout(() => cleanup().catch(() => {}), 5000);
+
+  async function handle(req, res, p, readBody, json) {
+    if (p !== '/api/bot') return false;
+    if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
+    if (req.method === 'POST') {
+      let b; try { b = JSON.parse(await readBody(req)); } catch { json(res, 400, { error: 'bad request' }); return true; }
+      const c = cfg();
+      if (b.settings) for (const k of Object.keys(DEFAULTS)) {
+        if (k === 'on') continue;
+        const v = b.settings[k]; if (v === undefined || (v === '' && k !== 'watchlist')) continue;
+        if (typeof DEFAULTS[k] === 'number' && isFinite(+v) && +v >= 0) c[k] = +v;
+        if (typeof DEFAULTS[k] === 'boolean') c[k] = !!v;
+        if (k === 'strategy' && STRATEGIES[v]) c[k] = v;
+        if (k === 'universe' && ['movers', 'active', 'watchlist'].includes(v)) c[k] = v;
+        if (k === 'watchlist' && typeof v === 'string') c[k] = v.toUpperCase().slice(0, 300);
+      }
+      if (b.action === 'on') {
+        if (!ready()) { json(res, 400, { error: why() }); return true; }
+        c.on = true; note('Bot switched on'); cleanup().catch(() => {});
+      }
+      if (b.action === 'pause') { c.on = false; note('Bot paused: no new trades. Open trades keep their stops and targets.'); }
+      if (b.action === 'stop') { c.on = false; note('Stop pressed: cancelling orders and selling everything'); flatten('Stop button').catch(e => note('Stop failed: ' + e.message, 'err')); }
+      saveSettings();
+    }
+    if (Date.now() - st.at > 3000) await refresh();
+    const sum = summary();
+    json(res, 200, { settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
+      ready: !!ready(), why: why(), error: st.error, open: !!(st.clock && st.clock.is_open), equity: st.account ? +st.account.equity : null,
+      pnl: sum.pnl, trades: sum.trades, rows: sum.rows,
+      orders: st.orders.slice(0, 50).map(o => ({ t: o.submitted_at, sym: o.symbol, side: o.side, qty: o.qty, filled: o.filled_qty, avg: o.filled_avg_price, limit: o.limit_price, status: o.status, exit: o.client_order_id.startsWith(XTAG),
+        legs: (o.legs || []).map(l => ({ type: l.type, price: l.limit_price || l.stop_price, status: l.status, avg: l.filled_avg_price })) })),
+      log: logs.slice(0, 100) });
+    return true;
+  }
+  return { handle };
+}
+
+module.exports = { startBot, STRATEGIES, DEFAULTS, oneMinute, indicators };

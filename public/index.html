@@ -278,6 +278,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <button id="voiceBtn" class="mainOnly" aria-pressed="false" title="Speak symbol on alerts">Voice off</button>
   <button id="pauseBtn" aria-pressed="false">Pause</button>
   <button id="updBtn" hidden class="upd mainOnly">Update</button>
+  <button id="botBtn" class="mainOnly" title="Open the trading bot (paper money) in a new window">Bot</button>
   <button id="jrnBtn" class="mainOnly" title="Open your trade journal in a new window">Journal</button>
   <button id="setBtn" class="mainOnly">Settings</button>
   <a id="logoutBtn" href="/logout" hidden style="color:var(--mute);font-size:13px">Log out</a>
@@ -1018,6 +1019,7 @@ window.addEventListener('storage',e=>{if(e.key==='tl-theme')applyTheme(e.newValu
 
 /* ---------- journal ---------- */
 $('jrnBtn').onclick=()=>window.open('/journal','tapeline-journal');
+$('botBtn').onclick=()=>window.open('/bot','tapeline-bot');
 /* ---------- settings ---------- */
 const api=(method,body)=>fetch('/api/settings',{method,headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||'Could not save');return j});
 function srcVal(){const r=document.querySelector('input[name=src]:checked');return r?r.value:'demo'}
