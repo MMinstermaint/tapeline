@@ -118,6 +118,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
     <div class="grid2">
       <div><h2 style="font-size:14px">By day</h2><div class="tbl"><table><thead><tr><th>Day</th><th class="n">Trades</th><th class="n">Won</th><th class="n">P&amp;L</th></tr></thead><tbody id="pDays"></tbody></table></div></div>
       <div><h2 style="font-size:14px">By stock</h2><div class="tbl"><table><thead><tr><th>Stock</th><th class="n">Trades</th><th class="n">Won</th><th class="n">P&amp;L</th></tr></thead><tbody id="pSyms"></tbody></table></div></div>
+      <div><h2 style="font-size:14px">By session</h2><div class="tbl"><table><thead><tr><th>Session</th><th class="n">Trades</th><th class="n">Won</th><th class="n">P&amp;L</th></tr></thead><tbody id="pSes"></tbody></table></div></div>
     </div>
     <h2 style="font-size:14px;margin-top:14px">Every trade</h2>
     <div class="tbl"><table><thead><tr><th>Day</th><th>Bought (UK)</th><th>Stock</th><th class="n">Shares</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">Stop</th><th class="n">Target</th><th>Closed by</th><th class="n">Held</th><th class="n">P&amp;L</th><th class="n">R</th></tr></thead><tbody id="pTrades"></tbody></table></div>
@@ -164,9 +165,10 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label>Stop for the day after losing ($)<input type="number" name="maxLoss" min="1" step="1"></label>
       <label>Most to spend on one trade ($)<input type="number" name="maxPos" min="10" step="100"></label>
     </div>
+    <p class="help" style="margin:10px 0 4px">US hours (New York time): pre-market 04:00 to 09:30, regular 09:30 to 16:00, after-hours 16:00 to 20:00. Outside regular hours Alpaca only takes limit orders and won't trigger stops, so the bot watches the stop and target itself (keep Tapeline open), and sells with a limit order just under the bid. It sells everything 10 minutes before its last session ends.</p>
     <div class="row">
-      <label>Start trading at (New York)<input type="time" id="startET"></label>
-      <label>Stop new trades at (New York)<input type="time" id="endET"></label>
+      <label>Start trading at (New York)<input type="time" id="startET" min="04:00" max="20:00"><small class="help" id="startUk"></small></label>
+      <label>Stop new trades at (New York)<input type="time" id="endET" min="04:00" max="20:00"><small class="help" id="endUk"></small></label>
       <label>Sell if nothing happens after (minutes)<input type="number" name="timeStopMins" min="0" step="1"></label>
       <label>Skip if the spread is over (%)<input type="number" name="maxSpread" min="0" step="0.1"></label>
     </div>
@@ -178,7 +180,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label>Float under (millions, 0 = any)<input type="number" name="maxFloat" min="0" step="1"></label>
       <label class="opt" style="align-self:end"><input type="checkbox" name="needNews"> Only stocks with news in the last 24 hours</label>
     </div>
-    <p class="help">The bot always sells anything it still holds at 15:50 New York time (20:50 UK), so nothing is kept overnight. Every trade's stop is held by Alpaca, so it stays in place even if Tapeline is closed. Moving the stop up (trailing) needs Tapeline to be running.</p>
+    <p class="help">The bot sells anything it still holds 10 minutes before its last session ends: 15:50 New York (20:50 UK), or 19:50 New York (00:50 UK) if it trades after-hours. Nothing is kept overnight. In regular hours each trade's stop is held by Alpaca, so it stays in place even if Tapeline is closed. In pre-market and after-hours the bot holds the stop itself, so Tapeline must stay open. Moving the stop up (trailing) always needs Tapeline running.</p>
     <button type="submit" class="primary" style="background:var(--sig);border-color:var(--sig)">Save settings</button>
   </form>
 </main>
@@ -210,7 +212,7 @@ function render(j){
   $('pnl').textContent=money(j.pnl);$('pnl').className='v '+cls(j.pnl);$('pnlS').textContent=`Stops for the day at -$${c.maxLoss}`;
   $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=`$${c.risk} risk per trade`;
   $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
-  $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=j.open?'US market open':'US market closed';
+  $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent={pre:'US pre-market',regular:'US market open',post:'US after-hours'}[j.session]||'US market closed';
   const st=j.strategies[c.strategy];if(st){$('stratName').textContent='Strategy: '+st.name;$('stratAbout').textContent=`On ${c.candle} minute candles. `+st.about+' '+({half:'Trailing stop: on (sells half at the target, trails the rest).',trail:'Trailing stop: on (no fixed target, trails it all).',off:'Trailing stop: off (fixed target).'}[c.trail]||'')}
   $('rows').innerHTML=j.rows.length?j.rows.map(r=>`<tr><td><b>${esc(r.sym)}</b></td><td class="n">${r.held||'sold'}</td><td class="n">${r.held?px(r.price):'–'}</td><td class="n ${cls(r.pnl)}">${money(r.pnl)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No bot trades yet today</td></tr>';
   $('orders').innerHTML=j.orders.length?j.orders.map(o=>{const sl=o.legs.find(l=>l.type==='stop'),tp=o.legs.find(l=>l.type==='limit'),w=(j.reasons||{})[o.id],op=w&&OPEN.has(o.id);
@@ -224,7 +226,7 @@ function fill(c){
   f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);
   for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
   for(const r of f.querySelectorAll('[name=trail]'))r.checked=r.value===c.trail;
-  $('watchlist').value=c.watchlist||'';$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);
+  $('watchlist').value=c.watchlist||'';$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);ukHint();
 }
 async function refresh(){try{render(await api())}catch(e){$('warn').hidden=false;$('warn').textContent='Can’t reach Tapeline: '+e.message+'. Is the Tapeline window still open?'}}
 async function act(action){try{render(await api({action}));toast(action==='on'?'Bot started (paper money)':action==='pause'?'Paused: no new trades':'Stopping: cancelling orders and selling')}catch(e){toast(e.message)}}
@@ -236,6 +238,9 @@ $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
   s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
+function ukHint(){for(const k of ['start','end']){const v=$(k+'ET').value;$(k+'Uk').textContent=v?'= '+nyToUk(toMin(v))+' UK, '+({pre:'pre-market',regular:'regular hours',post:'after-hours'}[sesOf(toMin(v)-(k==='end'?1:0))]):''}}
+const sesOf=m=>m<570?'pre':m<960?'regular':'post';
+$('startET').oninput=ukHint;$('endET').oninput=ukHint;
 refresh();setInterval(refresh,3000);
 /* ---------- performance ---------- */
 let H=[],RANGE=0;
@@ -267,7 +272,9 @@ function renderPerf(){
   const rowsG=(g,f)=>g.length?g.map(x=>`<tr><td>${f(x.k)}</td><td class="n">${x.n}</td><td class="n">${x.w}</td><td class="n ${cls(x.p)}">${money(x.p)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No closed trades yet</td></tr>';
   $('pDays').innerHTML=rowsG(group(done,'day').sort((a,b)=>b.k<a.k?-1:1),dayStr);
   $('pSyms').innerHTML=rowsG(group(done,'sym').sort((a,b)=>b.p-a.p),k=>'<b>'+esc(k)+'</b>');
-  $('pTrades').innerHTML=all.length?all.slice().sort((a,b)=>b.in-a.in).map(t=>{const key='p'+t.sym+t.in,op=t.why&&OPEN.has(key);return `<tr${t.why?` class="hasWhy${op?' open':''}" data-why="${esc(key)}"`:''}><td>${dayStr(t.day)}</td><td class="num">${uk(t.in)}</td><td><b>${esc(t.sym)}</b></td><td class="n">${t.qty}</td><td class="n">${px(t.entry)}</td><td class="n">${t.exit!=null?px(t.exit):'–'}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.out?held(t.out-t.in):'–'}</td><td class="n ${cls(t.pnl)}">${t.pnl!=null?money(t.pnl):'–'}</td><td class="n ${cls(t.r)}">${t.r!=null?(t.r>0?'+':'')+t.r.toFixed(1)+'R':'–'}</td></tr>${op?`<tr class="whyRow"><td colspan="12">${whyHtml(t.why)}</td></tr>`:''}`}).join(''):'<tr><td colspan="12" style="color:var(--mute)">No bot trades yet. They appear here once the bot has traded.</td></tr>';
+  const SO={pre:0,regular:1,post:2},SN={pre:'Pre-market',regular:'Regular hours',post:'After-hours'};
+  $('pSes').innerHTML=rowsG(group(done,'session').sort((a,b)=>SO[a.k]-SO[b.k]),k=>SN[k]||esc(k));
+  $('pTrades').innerHTML=all.length?all.slice().sort((a,b)=>b.in-a.in).map(t=>{const key='p'+t.sym+t.in,op=t.why&&OPEN.has(key);return `<tr${t.why?` class="hasWhy${op?' open':''}" data-why="${esc(key)}"`:''}><td>${dayStr(t.day)}</td><td class="num">${uk(t.in)}</td><td><b>${esc(t.sym)}</b>${t.session&&t.session!=='regular'?` <small class="help">${t.session==='pre'?'pre':'after'}</small>`:''}</td><td class="n">${t.qty}</td><td class="n">${px(t.entry)}</td><td class="n">${t.exit!=null?px(t.exit):'–'}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.out?held(t.out-t.in):'–'}</td><td class="n ${cls(t.pnl)}">${t.pnl!=null?money(t.pnl):'–'}</td><td class="n ${cls(t.r)}">${t.r!=null?(t.r>0?'+':'')+t.r.toFixed(1)+'R':'–'}</td></tr>${op?`<tr class="whyRow"><td colspan="12">${whyHtml(t.why)}</td></tr>`:''}`}).join(''):'<tr><td colspan="12" style="color:var(--mute)">No bot trades yet. They appear here once the bot has traded.</td></tr>';
 }
 async function loadPerf(){try{const r=await fetch('/api/bot/history',{headers:{'X-Tapeline':'1'}});const j=await r.json();if(r.ok){H=j.trades||[];renderPerf()}else{H=[];renderPerf()}}catch(e){}}
 $('range').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;RANGE=+b.dataset.d;for(const x of $('range').children)x.setAttribute('aria-pressed',x===b);renderPerf()};
@@ -299,7 +306,7 @@ function whyHtml(w){
   const f=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
   const ago=w.news?Math.round((w.t-w.news.t)/60000):null;
   return `<div class="why">`+
-    f('Bought at (UK)',uk(w.t))+f('Candles',(w.candles||'?')+' minute')+
+    f('Bought at (UK)',uk(w.t)+(w.session?' · '+({pre:'pre-market',regular:'regular hours',post:'after-hours'}[w.session]||''):''))+f('Candles',(w.candles||'?')+' minute')+
     f('9 EMA at the cross',px(w.ema))+f('VWAP at the cross',px(w.vwap))+
     f('Candle before',`EMA ${px(w.prevEma)} vs VWAP ${px(w.prevVwap)}`)+f('9 EMA rise into cross',w.emaRise!=null?'+'+w.emaRise.toFixed(2)+'%':'–')+
     f('Low of day',`${px(w.low)} at ${w.lowAt?uk(w.lowAt).slice(0,5):'?'}`)+f('Unit (low → cross)',px(w.unit))+
@@ -317,7 +324,7 @@ $('wnForm').onsubmit=async e=>{e.preventDefault();const sym=$('wnSym').value.tri
     if(j.error)h+='<p class="msg">'+esc(j.error)+'</p>';
     const c=j.crosses||[];
     h+='<h2 style="font-size:14px">9 EMA / VWAP crosses today</h2>';
-    h+=c.length?'<div class="tbl"><table><thead><tr><th>Time (UK)</th><th class="n">Price</th><th class="n">9 EMA</th><th class="n">VWAP</th><th class="n">Up</th><th>Result</th></tr></thead><tbody>'+c.map(x=>`<tr><td>${uk(x.t).slice(0,5)}</td><td class="n">${px(x.price)}</td><td class="n">${px(x.ema)}</td><td class="n">${px(x.vwap)}</td><td class="n">${x.up.toFixed(1)}%</td><td class="${x.ok?'pos':''}">${esc(x.reason)}</td></tr>`).join('')+'</tbody></table></div>'
+    h+=c.length?'<div class="tbl"><table><thead><tr><th>Time (UK)</th><th class="n">Price</th><th class="n">9 EMA</th><th class="n">VWAP</th><th class="n">Up</th><th>Result</th></tr></thead><tbody>'+c.map(x=>`<tr><td>${uk(x.t).slice(0,5)}${x.session&&x.session!=='regular'?` <small class="help">${x.session==='pre'?'pre':'after'}</small>`:''}</td><td class="n">${px(x.price)}</td><td class="n">${px(x.ema)}</td><td class="n">${px(x.vwap)}</td><td class="n">${x.up.toFixed(1)}%</td><td class="${x.ok?'pos':''}">${esc(x.reason)}</td></tr>`).join('')+'</tbody></table></div>'
       :(j.error||(j.now||[]).length<2?'':'<p class="help">No 9 EMA cross above VWAP today during market hours, so there was no setup to buy.</p>');
     out.innerHTML=h}catch(err){out.innerHTML='<p class="msg">'+esc(err.message)+'</p>'}};
 document.addEventListener('click',e=>{const tr=e.target.closest('tr.hasWhy');if(!tr)return;const k=tr.dataset.why;OPEN.has(k)?OPEN.delete(k):OPEN.add(k);if(D)render(D);renderPerf()});
