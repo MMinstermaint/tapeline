@@ -108,6 +108,26 @@ legend{font-size:12.5px;color:var(--mute);padding:0 4px}
     <div class="tbl"><table><thead><tr><th>Day</th><th>Bought (UK)</th><th>Stock</th><th class="n">Shares</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">Stop</th><th class="n">Target</th><th>Closed by</th><th class="n">Held</th><th class="n">P&amp;L</th><th class="n">R</th></tr></thead><tbody id="pTrades"></tbody></table></div>
     <p class="help" style="margin:10px 0 0">R = profit or loss measured in units of what the trade risked (stop distance × shares). +3R means it made three times its risk. The trades also show up in your Journal when it syncs.</p>
   </section>
+  <section class="card" id="bt">
+    <div class="perfHead"><h2>Backtest: how would this strategy have done?</h2><span class="grow"></span>
+      <label style="font-size:12.5px;color:var(--mute)">Past <select id="btDays"><option value="10">10 days</option><option value="20" selected>20 days</option><option value="40">40 days</option><option value="60">60 days</option></select></label>
+      <button class="primary" id="btRun" style="background:var(--sig);border-color:var(--sig)">Run backtest</button></div>
+    <p class="help">Replays the 9 EMA / VWAP cross on real past days, using the biggest gappers each morning ($1 to $50, gapped up 4%+, top 25 a day) from 09:30 to 15:30 New York so you can see which hours work. It compares 5 and 1 minute candles and the three ways of taking profit, then breaks the best one down by price, % up, gap and time of day. Results are in R (1R = what a trade risked), so they don't depend on your risk setting. It takes a minute or two.</p>
+    <p id="btStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
+    <div id="btOut" hidden>
+      <div class="tbl"><table><thead><tr><th>Candles</th><th>When a trade works</th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg win</th><th class="n">Avg loss</th><th class="n">Avg per trade</th><th class="n">Total</th><th class="n">Profit factor</th></tr></thead><tbody id="btVar"></tbody></table></div>
+      <p id="btBest" style="margin:12px 0"></p>
+      <div class="grid2">
+        <div><h2 style="font-size:14px">By price</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="btPrice"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By % up on the day when it bought</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="btChg"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By gap at the open</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="btGap"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By time of day</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="btTime"></tbody></table></div></div>
+      </div>
+      <h2 style="font-size:14px;margin-top:14px">Trades in the best test (latest 200)</h2>
+      <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Time (NY)</th><th>Stock</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Up on day</th><th>Closed by</th><th class="n">Held</th><th class="n">Result</th></tr></thead><tbody id="btTrades"></tbody></table></div>
+      <p class="help" style="margin:10px 0 0">Backtests are estimates. Entries assume a fill at the price when the cross happened plus 0.1%, and if a candle touched both the stop and the target it counts the stop. Real fills on fast small caps can be worse. A small number of trades (under 30 or so) can easily be luck.</p>
+    </div>
+  </section>
   <form class="card" id="setForm">
     <h2>Bot settings</h2>
     <p class="help">These are saved straight away when you press Save, even while the bot is running.</p>
@@ -237,4 +257,25 @@ function renderPerf(){
 async function loadPerf(){try{const r=await fetch('/api/bot/history',{headers:{'X-Tapeline':'1'}});const j=await r.json();if(r.ok){H=j.trades||[];renderPerf()}else{H=[];renderPerf()}}catch(e){}}
 $('range').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;RANGE=+b.dataset.d;for(const x of $('range').children)x.setAttribute('aria-pressed',x===b);renderPerf()};
 renderPerf();loadPerf();setInterval(loadPerf,60000);
+/* ---------- backtest ---------- */
+const R=v=>v==null||!isFinite(v)?'–':(v>0?'+':'')+v.toFixed(2)+'R';
+const PCT=v=>v==null?'–':Math.round(v*100)+'%';
+const TRAILN={half:'Sell half at target, trail the rest',trail:'No target, trail it all',off:'Fixed target (video rules)'};
+const hmNY=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+function btRows(list){return list.map(b=>`<tr><td>${esc(b.label)}</td><td class="n">${b.n}</td><td class="n">${PCT(b.win)}</td><td class="n ${cls(b.avgR)}">${R(b.avgR)}</td><td class="n ${cls(b.totalR)}">${b.n?R(b.totalR):'–'}</td></tr>`).join('')}
+let btBest=null;
+function renderBt(j){
+  const run=$('btRun');run.disabled=j.running;
+  $('btStatus').textContent=j.running?('Running… '+(j.progress||'')):j.error?('Backtest failed: '+j.error):'';
+  const r=j.result;$('btOut').hidden=!r;if(!r)return;
+  $('btVar').innerHTML=r.variants.map(v=>{const isB=v.candle===r.best.candle&&v.trail===r.best.trail;return `<tr style="${isB?'font-weight:700':''}"><td>${v.candle} minute</td><td>${TRAILN[v.trail]}${isB?' ★':''}</td><td class="n">${v.n}</td><td class="n">${PCT(v.win)}</td><td class="n pos">${R(v.avgWin)}</td><td class="n neg">${R(v.avgLoss)}</td><td class="n ${cls(v.avgR)}">${R(v.avgR)}</td><td class="n ${cls(v.totalR)}">${R(v.totalR)}</td><td class="n">${v.pf==null?'–':v.pf>=99?'∞':v.pf.toFixed(2)}</td></tr>`}).join('');
+  const b=r.variants.find(v=>v.candle===r.best.candle&&v.trail===r.best.trail);btBest=r.best;
+  $('btBest').innerHTML=`${r.days} trading days (${esc(r.from)} to ${esc(r.to)}), ${r.stocks} gappers checked, trades from ${hmNY(r.window[0])} to ${hmNY(r.window[1])} New York. Best: <b>${r.best.candle} minute candles, ${TRAILN[r.best.trail].toLowerCase()}</b>: ${b.n} trades, ${PCT(b.win)} won, ${R(b.totalR)} in total${b.totalR>0?` (at $50 risk a trade that's about $${Math.round(b.totalR*50).toLocaleString('en-US')})`:''}. <button type="button" id="btUse">Use ${r.best.candle} minute + this exit in the bot</button>`;
+  $('btUse').onclick=async()=>{try{render(await api({settings:{candle:btBest.candle,trail:btBest.trail}}));formFilled=false;render(D);toast('Bot settings updated')}catch(e){toast(e.message)}};
+  $('btPrice').innerHTML=btRows(r.byPrice);$('btChg').innerHTML=btRows(r.byChg);$('btGap').innerHTML=btRows(r.byGap);$('btTime').innerHTML=btRows(r.byTime);
+  $('btTrades').innerHTML=r.trades.length?r.trades.map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${hmNY(t.tmin)}</td><td><b>${esc(t.sym)}</b></td><td class="n">${px(t.entry)}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td class="n">${t.chg.toFixed(0)}%</td><td>${esc(t.how)}</td><td class="n">${t.mins!=null?t.mins+'m':'–'}</td><td class="n ${cls(t.r)}">${R(t.r)}</td></tr>`).join(''):'<tr><td colspan="10" style="color:var(--mute)">No trades</td></tr>';
+}
+async function btPoll(){try{const r=await fetch('/api/bot/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderBt(j);if(j.running)setTimeout(btPoll,1500)}catch(e){}}
+$('btRun').onclick=async()=>{try{const r=await fetch('/api/bot/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('btDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderBt(j);setTimeout(btPoll,1000)}catch(e){toast(e.message)}};
+btPoll();
 </script>

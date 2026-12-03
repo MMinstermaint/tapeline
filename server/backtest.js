@@ -1,0 +1,229 @@
+// Tapeline backtest: replays the bot's strategy on past days of real Alpaca data,
+// so settings can be compared before the bot trades them.
+// Results are in R (profit or loss divided by what the trade risked), so they don't depend on the risk setting.
+//
+// Which stocks: for each past day, the biggest gappers at the open (open vs previous close), worked out only
+// from what was known at 09:30, so nothing from later in the day leaks into the choice.
+// Fills: entry at the close of the 1 minute bar the cross happens in, plus slippage. If a bar touches both the
+// stop and the target, the stop is assumed to have come first (the cautious choice).
+const { STRATEGIES, oneMinute } = require('./bot');
+
+const DATA = 'https://data.alpaca.markets';
+const PAPER = 'https://paper-api.alpaca.markets';
+const SLIP = 0.001; // 0.1% worse on entries and stop exits
+
+// fast New York date and minute-of-day (the time zone offset is looked up once per hour, not per bar)
+const offCache = new Map();
+function etLocal(ms) {
+  const h = Math.floor(ms / 3600e3);
+  let off = offCache.get(h);
+  if (off == null) {
+    const d = new Date(h * 3600e3);
+    off = Date.parse(d.toLocaleString('en-US', { timeZone: 'America/New_York' }) + ' UTC') - Date.parse(d.toLocaleString('en-US', { timeZone: 'UTC' }) + ' UTC');
+    offCache.set(h, off);
+  }
+  return ms + off;
+}
+const dayStr = new Map();
+const etDay = ms => { const l = etLocal(ms), k = Math.floor(l / 864e5); let v = dayStr.get(k); if (!v) { v = new Date(k * 864e5).toISOString().slice(0, 10); dayStr.set(k, v); } return v; };
+const etMin = ms => Math.floor((etLocal(ms) % 864e5) / 60e3);
+
+function startBacktest({ getSettings, log }) {
+  const job = { running: false, progress: '', error: '', result: null, at: 0 };
+  const H = () => { const s = getSettings(); return { 'APCA-API-KEY-ID': s.alpacaKey, 'APCA-API-SECRET-KEY': s.alpacaSecret }; };
+  const feed = () => getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip';
+  async function get(url, tries = 4) {
+    for (let i = 0; ; i++) {
+      let r;
+      try { r = await fetch(url, { headers: H() }); } catch (e) { if (i >= tries) throw new Error(`can't reach ${new URL(url).host}`); await new Promise(r => setTimeout(r, 1000 * (i + 1))); continue; }
+      if (r.status === 429 && i < tries) { await new Promise(r => setTimeout(r, 3000 * (i + 1))); continue; }
+      if (r.status === 401 || r.status === 403) throw new Error('Alpaca rejected the keys. Check them in Settings.');
+      if (!r.ok) throw new Error(`Alpaca ${r.status}: ${(await r.text()).slice(0, 160)}`);
+      return r.json();
+    }
+  }
+  async function bars(symbols, tf, start, end) {
+    const out = {};
+    let token = '';
+    do {
+      const j = await get(`${DATA}/v2/stocks/bars?symbols=${symbols.map(encodeURIComponent).join(',')}&timeframe=${tf}&start=${start}&end=${end}&limit=10000&adjustment=split&feed=${feed()}&sort=asc${token ? '&page_token=' + token : ''}`);
+      for (const [sym, list] of Object.entries(j.bars || {})) (out[sym] = out[sym] || []).push(...list.map(b => ({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
+      token = j.next_page_token;
+    } while (token);
+    return out;
+  }
+
+  // --- 1. the days and the gappers on each ---
+  async function universe(days, minPrice, maxPrice) {
+    job.progress = 'Finding the trading days…';
+    const cal = await get(`${PAPER}/v2/calendar?start=${new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10)}&end=${etDay(Date.now() - 864e5)}`);
+    const tradeDays = cal.map(d => d.date).filter(d => d < etDay(Date.now())).slice(-days);
+    job.progress = 'Loading the list of stocks…';
+    const assets = await get(`${PAPER}/v2/assets?status=active&asset_class=us_equity`);
+    const syms = assets.filter(a => a.tradable && ['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS'].includes(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
+    const start = new Date(Date.parse(tradeDays[0]) - 40 * 864e5).toISOString().slice(0, 10), end = tradeDays[tradeDays.length - 1] + 'T23:59:59Z';
+    const daily = {};
+    for (let i = 0; i < syms.length; i += 300) {
+      job.progress = `Daily prices for all stocks: ${Math.min(100, Math.round(i / syms.length * 100))}%`;
+      Object.assign(daily, await bars(syms.slice(i, i + 300), '1Day', start, end));
+    }
+    const picks = {}; // day -> [{ sym, gap, prev, avgVol }]
+    for (const day of tradeDays) picks[day] = [];
+    for (const [sym, list] of Object.entries(daily)) {
+      for (let i = 1; i < list.length; i++) {
+        const day = etDay(list[i].time * 1000 + 12 * 3600e3);
+        if (!picks[day]) continue;
+        const prev = list[i - 1].close, open = list[i].open, gap = (open / prev - 1) * 100;
+        const past = list.slice(Math.max(0, i - 20), i), avgVol = past.reduce((a, b) => a + b.volume, 0) / (past.length || 1);
+        if (open >= minPrice && open <= maxPrice && gap >= 4 && avgVol >= 100e3) picks[day].push({ sym, gap, prev, avgVol });
+      }
+    }
+    for (const day of tradeDays) picks[day] = picks[day].sort((a, b) => b.gap - a.gap).slice(0, 25);
+    return { tradeDays, picks };
+  }
+
+  // --- 2. replay one stock's day through the strategy and the exit rules ---
+  // Candles and indicators are built once; at each minute the bot's view is the finished candles plus the
+  // candle still forming (as live), with its 9 EMA and VWAP carried on from the candle before.
+  function prepare(one, mins) {
+    const sec = mins * 60, full = indicatorsPV(oneMinute(one, mins));
+    const idx = new Map(full.map((c, k) => [c.time, k]));
+    return { sec, full, idx };
+  }
+  function indicatorsPV(m) {
+    let pv = 0, vv = 0, day = null, e = null;
+    return m.map(b => {
+      const d = etDay(b.time * 1000); if (d !== day) { day = d; pv = 0; vv = 0; }
+      pv += (b.high + b.low + b.close) / 3 * b.volume; vv += b.volume;
+      e = e == null ? b.close : e + (b.close - e) * 0.2;
+      return { ...b, day: d, vwap: vv ? pv / vv : b.close, ema: e, pv, vv };
+    });
+  }
+  function viewAt(P, one, i, dayStartK) {
+    const b = one[i], t = Math.floor(b.time / P.sec) * P.sec, k = P.idx.get(t);
+    let o = b.open, h = b.high, l = b.low, v = 0;
+    for (let j = i; j >= 0 && Math.floor(one[j].time / P.sec) * P.sec === t; j--) { const x = one[j]; o = x.open; h = Math.max(h, x.high); l = Math.min(l, x.low); v += x.volume; }
+    const prev = P.full[k - 1], day = etDay(t * 1000), same = prev && prev.day === day;
+    const pv = (same ? prev.pv : 0) + (h + l + b.close) / 3 * v, vv = (same ? prev.vv : 0) + v;
+    const cur = { time: t, open: o, high: h, low: l, close: b.close, volume: v, day, vwap: vv ? pv / vv : b.close, ema: prev ? prev.ema + (b.close - prev.ema) * 0.2 : b.close };
+    // quick check first: no cross, no need to build the candle list
+    if (!(prev && prev.ema <= prev.vwap && cur.ema > cur.vwap)) return { k, list: null };
+    return { k, list: P.full.slice(Math.max(0, Math.min(dayStartK, k) - 12), k).concat([cur]) };
+  }
+  function replay(one, pick, v, P) {
+    const strat = STRATEGIES.emaVwap;
+    const dayStartK = P.full.findIndex(c => c.day === pick.day);
+    for (let i = 1; i < one.length; i++) {
+      const b = one[i], t = b.time * 1000, min = etMin(t);
+      if (etDay(t) !== pick.day || min < v.startET || min >= v.endET) continue;
+      const price = b.close, chg = (price / pick.prev - 1) * 100;
+      if (chg < v.minChg) continue;
+      const { list } = viewAt(P, one, i, dayStartK);
+      if (!list) continue;
+      const d = strat.check(list, { price }, v.candle);
+      if (d.skip) continue;
+      const entry = price * (1 + SLIP), dist = entry - d.stop;
+      if (!(dist > 0) || dist / entry > 0.08) continue;
+      // one trade per stock per day, like the live bot
+      const R = dist, target = d.target;
+      let stop = d.stop, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null;
+      const close = (px, tt) => { pnl += held * (px - entry); held = 0; exitT = tt; };
+      for (let j = i + 1; j < one.length; j++) {
+        const x = one[j], tt = x.time * 1000, mm = etMin(tt);
+        if (etDay(tt) !== pick.day) break;
+        if (x.low <= stop) {
+          close(Math.min(stop, x.open) * (1 - SLIP), tt);
+          how = (half ? 'half at target, then ' : '') + (stop >= entry ? (reached ? 'trailing stop' : 'breakeven stop') : 'stop'); break;
+        }
+        if (v.trail === 'off') { if (x.high >= target) { close(Math.max(target, x.open), tt); how = 'target'; break; } }
+        else {
+          if (x.high >= entry + R && stop < entry) stop = entry;
+          if (x.high >= target && !reached) {
+            reached = true;
+            if (v.trail === 'half') { pnl += 0.5 * (Math.max(target, x.open) - entry); held = 0.5; half = true; }
+          }
+          if (reached) {
+            const k = P.idx.get(Math.floor(x.time / P.sec) * P.sec), e = k > 0 ? P.full[k - 1].ema : null;
+            if (e && e * 0.995 > stop && e * 0.995 < x.close) stop = e * 0.995;
+          }
+        }
+        if (v.timeStopMins > 0 && stop < entry && tt - t >= v.timeStopMins * 60e3 && x.close < entry + 0.75 * R) { close(x.close, tt); how = 'time stop'; break; }
+        if (mm >= 950) { close(x.close, tt); how = (half ? 'half at target, then ' : '') + 'end of day'; break; }
+      }
+      if (held > 0) { const last = one.filter(x => etDay(x.time * 1000) === pick.day).pop(); close(last.close, last.time * 1000); how = (half ? 'half at target, then ' : '') + 'end of day'; }
+      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: d.stop, target, r: pnl / R, how, price, chg, gap: pick.gap, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
+    }
+    return [];
+  }
+
+  // --- 3. the whole study ---
+  const VARIANTS = [];
+  for (const candle of [5, 1]) for (const trail of ['half', 'trail', 'off']) VARIANTS.push({ candle, trail });
+  function stats(list) {
+    const n = list.length, w = list.filter(t => t.r > 0), l = list.filter(t => t.r <= 0);
+    const gw = w.reduce((a, t) => a + t.r, 0), gl = -l.reduce((a, t) => a + t.r, 0), tot = gw - gl;
+    return { n, win: n ? w.length / n : null, avgR: n ? tot / n : null, totalR: tot, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : null), avgWin: w.length ? gw / w.length : null, avgLoss: l.length ? -gl / l.length : null };
+  }
+  const bucket = (list, key, edges, label) => edges.slice(0, -1).map((lo, i) => { const hi = edges[i + 1]; return { label: label(lo, hi), ...stats(list.filter(t => t[key] >= lo && t[key] < hi)) }; });
+
+  async function run(opts) {
+    const s = getSettings(), c = Object.assign({}, s.bot || {});
+    const days = Math.min(60, Math.max(5, +opts.days || 20));
+    job.running = true; job.error = ''; job.result = null; job.at = Date.now();
+    try {
+      const { tradeDays, picks } = await universe(days, 1, 50);
+      // 1 minute bars for each day's gappers (from 3 days before, so the 9 EMA has history like the live chart)
+      const data = []; // { pick, one }
+      for (let k = 0; k < tradeDays.length; k++) {
+        const day = tradeDays[k], list = picks[day];
+        job.progress = `Minute-by-minute prices: day ${k + 1} of ${tradeDays.length} (${day})`;
+        if (!list.length) continue;
+        const from = new Date(Date.parse(day) - 4 * 864e5).toISOString(), to = new Date(Date.parse(day) + 864e5).toISOString();
+        const b = await bars(list.map(p => p.sym), '1Min', from, to);
+        for (const p of list) if (b[p.sym] && b[p.sym].length) data.push({ pick: { ...p, day }, one: b[p.sym] });
+      }
+      // the whole session (09:30-15:30), not just the bot's window, so the time-of-day table shows which hours work
+      const base = { startET: 570, endET: 930, timeStopMins: c.timeStopMins ?? 15, minChg: 0 };
+      const results = [], prep = { 1: data.map(d => prepare(d.one, 1)), 5: data.map(d => prepare(d.one, 5)) };
+      for (let k = 0; k < VARIANTS.length; k++) {
+        const v = { ...base, ...VARIANTS[k] };
+        job.progress = `Replaying the strategy: test ${k + 1} of ${VARIANTS.length}`;
+        let trades = [];
+        for (let n = 0; n < data.length; n++) { trades = trades.concat(replay(data[n].one, data[n].pick, v, prep[v.candle][n])); if (n % 20 === 0) await new Promise(r => setImmediate(r)); }
+        results.push({ ...VARIANTS[k], trades, ...stats(trades) });
+      }
+      const best = results.filter(r => r.n >= 10).sort((a, b) => b.totalR - a.totalR)[0] || results[0];
+      const t = best.trades;
+      job.result = {
+        days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks: data.length, window: [base.startET, base.endET],
+        variants: results.map(({ trades, ...r }) => r),
+        best: { candle: best.candle, trail: best.trail },
+        byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
+        byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
+        byGap: bucket(t, 'gap', [4, 10, 20, 50, 10000], (lo, hi) => hi === 10000 ? `Gapped ${lo}%+` : `Gapped ${lo}–${hi}%`),
+        byTime: bucket(t, 'tmin', [570, 600, 645, 720, 810, 960], (lo, hi) => `${String(Math.floor(lo / 60)).padStart(2, '0')}:${String(lo % 60).padStart(2, '0')}–${String(Math.floor(hi / 60)).padStart(2, '0')}:${String(hi % 60).padStart(2, '0')} NY`),
+        trades: t.slice().sort((a, b) => b.t - a.t).slice(0, 200),
+      };
+      job.progress = 'Done';
+      log(`Backtest finished: ${tradeDays.length} days, ${data.length} stock-days, best ${best.candle}m/${best.trail} ${best.n} trades ${best.totalR.toFixed(1)}R`);
+    } catch (e) { job.error = e.message; job.progress = ''; log('Backtest failed: ' + e.message); }
+    finally { job.running = false; }
+  }
+
+  async function handle(req, res, p, readBody, json) {
+    if (p !== '/api/bot/backtest') return false;
+    if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
+    if (req.method === 'POST') {
+      const s = getSettings();
+      if (!(s.alpacaKey && s.alpacaSecret)) { json(res, 400, { error: 'Add your Alpaca keys in Settings first.' }); return true; }
+      if (job.running) { json(res, 409, { error: 'A backtest is already running.' }); return true; }
+      let b = {}; try { b = JSON.parse(await readBody(req) || '{}'); } catch {}
+      run(b);
+    }
+    json(res, 200, { running: job.running, progress: job.progress, error: job.error, result: job.result, at: job.at });
+    return true;
+  }
+  return { handle };
+}
+
+module.exports = { startBacktest };
