@@ -80,6 +80,7 @@ tr.hasWhy{cursor:pointer}
 tr.hasWhy td:nth-child(2) b::after{content:" ▸";color:var(--mute);font-weight:400}
 tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
 #toast{position:fixed;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9}
+.wnRules{list-style:none;padding:0;margin:0 0 12px;display:grid;gap:4px}.wnRules li{display:flex;gap:8px}.wnRules b{min-width:16px}.wnRules small{color:var(--mute)}
 </style>
 <header><div class="wrap">
   <h1>Tape<b>line</b> Bot</h1>
@@ -104,6 +105,12 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
     <div class="card"><h2>What the bot is doing</h2><div class="log" id="log"></div></div>
   </div>
   <div class="card"><h2>Orders today</h2><div class="tbl"><table><thead><tr><th>Time (UK)</th><th>Stock</th><th>Side</th><th class="n">Shares</th><th class="n">Filled at</th><th>Status</th><th class="n">Stop</th><th class="n">Target</th></tr></thead><tbody id="orders"></tbody></table></div></div>
+  <section class="card" id="whyNot">
+    <div class="perfHead"><h2>Why didn't it buy?</h2><span class="grow"></span>
+      <form id="wnForm" style="display:flex;gap:8px;align-items:center"><input id="wnSym" placeholder="Ticker, e.g. FGL" autocomplete="off" style="width:150px;text-transform:uppercase"><button class="primary" type="submit">Check</button></form></div>
+    <p class="help" style="margin:4px 0 10px">Checks one stock against every rule right now, and replays today's candles to show each time the 9 EMA crossed above VWAP and what stopped the bot.</p>
+    <div id="wnOut"></div>
+  </section>
   <section class="card" id="perf">
     <div class="perfHead"><h2>Performance</h2><span class="grow"></span><div class="seg" id="range"><button data-d="7">7 days</button><button data-d="30">30 days</button><button data-d="0" aria-pressed="true">All</button></div></div>
     <div class="tiles" id="pTiles"></div>
@@ -303,5 +310,15 @@ function whyHtml(w){
     f('Exit plan',{half:'Half at target, trail the rest',trail:'Trail it all',off:'Fixed target'}[w.trail]||'–')+
     `<div class="wide"><span>Latest news${w.news?` (${esc(w.news.cat||'')}, ${ago!=null?(ago<60?ago+' min':Math.round(ago/60)+' h')+' before':''})`:''}</span><b style="font-family:inherit;font-weight:500">${w.news?esc(w.news.text):'No headline'}</b></div></div>`;
 }
+/* ---------- why didn't it buy ---------- */
+$('wnForm').onsubmit=async e=>{e.preventDefault();const sym=$('wnSym').value.trim().toUpperCase();if(!sym)return;const out=$('wnOut');out.innerHTML='<p class="help">Checking '+esc(sym)+'…</p>';
+  try{const r=await fetch('/api/bot/why?sym='+encodeURIComponent(sym),{headers:{'X-Tapeline':'1'}});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');
+    let h='<h2 style="font-size:14px">Rules right now</h2><ul class="wnRules">'+(j.now||[]).map(x=>`<li><b class="${x.ok?'pos':'neg'}">${x.ok?'✓':'✗'}</b><span>${esc(x.rule)} <small>${esc(x.detail||'')}</small></span></li>`).join('')+'</ul>';
+    if(j.error)h+='<p class="msg">'+esc(j.error)+'</p>';
+    const c=j.crosses||[];
+    h+='<h2 style="font-size:14px">9 EMA / VWAP crosses today</h2>';
+    h+=c.length?'<div class="tbl"><table><thead><tr><th>Time (UK)</th><th class="n">Price</th><th class="n">9 EMA</th><th class="n">VWAP</th><th class="n">Up</th><th>Result</th></tr></thead><tbody>'+c.map(x=>`<tr><td>${uk(x.t).slice(0,5)}</td><td class="n">${px(x.price)}</td><td class="n">${px(x.ema)}</td><td class="n">${px(x.vwap)}</td><td class="n">${x.up.toFixed(1)}%</td><td class="${x.ok?'pos':''}">${esc(x.reason)}</td></tr>`).join('')+'</tbody></table></div>'
+      :(j.error||(j.now||[]).length<2?'':'<p class="help">No 9 EMA cross above VWAP today during market hours, so there was no setup to buy.</p>');
+    out.innerHTML=h}catch(err){out.innerHTML='<p class="msg">'+esc(err.message)+'</p>'}};
 document.addEventListener('click',e=>{const tr=e.target.closest('tr.hasWhy');if(!tr)return;const k=tr.dataset.why;OPEN.has(k)?OPEN.delete(k):OPEN.add(k);if(D)render(D);renderPerf()});
 </script>
