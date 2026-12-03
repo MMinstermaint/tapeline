@@ -194,12 +194,29 @@ function startBacktest({ getSettings, log }) {
           const day = tradeDays[next++], list = picks[day];
           if (list.length) {
             const b = await bars(list.map(p => p.sym), '1Min', day + 'T08:00:00Z', day + 'T21:01:00Z');
+            const dayTrades = [], series = [];
+            // gap rank among the day's $1-$20 gappers (known at the open)
+            const gapRank = new Map(list.filter(p => { const o = p.prev * (1 + p.gap / 100); return o >= 1 && o <= 20; }).sort((a, b) => b.gap - a.gap).map((p, i) => [p.sym, i + 1]));
             for (const p of list) {
               const one = b[p.sym]; if (!one || one.length < 30) continue;
               stocks++;
+              const own = one.filter(x => etDay(x.time * 1000) === day);
+              series.push({ sym: p.sym, prev: p.prev, ts: own.map(x => x.time), c: own.map(x => x.close) });
               const pick = { ...p, day }, prep = { 1: prepare(one, 1), 5: prepare(one, 5) };
-              for (const r of results) r.trades.push(...replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1] }, prep[r.candle]));
+              for (const r of results) { const x = replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1] }, prep[r.candle]); r.trades.push(...x); dayTrades.push(...x); }
               await new Promise(r => setImmediate(r));
+            }
+            // live rank: at the moment of the buy, where the stock stood among the day's gappers priced $1-$20 by % up
+            const last = (S, sec) => { let lo = 0, hi = S.ts.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (S.ts[m] <= sec) { k = m; lo = m + 1; } else hi = m - 1; } return k < 0 ? null : S.c[k]; };
+            const rankCache = new Map();
+            for (const tr of dayTrades) {
+              tr.gapRank = gapRank.get(tr.sym) || 99;
+              if (!rankCache.has(tr.t)) {
+                const sec = tr.t / 1000, up = [];
+                for (const S of series) { const px = last(S, sec); if (px != null && px >= 1 && px <= 20) up.push([S.sym, px / S.prev - 1]); }
+                up.sort((a, b) => b[1] - a[1]); rankCache.set(tr.t, new Map(up.map(([sym], i) => [sym, i + 1])));
+              }
+              tr.liveRank = rankCache.get(tr.t).get(tr.sym) || 99;
             }
           }
           done++;
@@ -219,6 +236,12 @@ function startBacktest({ getSettings, log }) {
         variants: main.map(({ trades, ...r }) => r),
         stopTests: results.filter(r => r.test || (r.candle === 5 && r.trail === 'off')).map(({ trades, ...r }) => r),
         best: { candle: best.candle, trail: best.trail },
+        // top 5 gainers only, $1-$20, on the current settings (5 minute candles, fixed target, stop under the low of day)
+        topTests: ['early', 'all'].flatMap(hours => {
+          const src = results.find(r => r.test && r.stop === 'lod' && r.hours === hours).trades.filter(x => x.price >= 1 && x.price <= 20);
+          return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
+            .map(([pick, f]) => ({ hours, pick, ...stats(src.filter(f)) }));
+        }),
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
         byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
         byGap: bucket(t, 'gap', [4, 10, 20, 50, 10000], (lo, hi) => hi === 10000 ? `Gapped ${lo}%+` : `Gapped ${lo}–${hi}%`),
