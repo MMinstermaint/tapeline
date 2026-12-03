@@ -48,7 +48,8 @@ function startOrb({ getSettings, log }) {
   // run up to n jobs at a time
   async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } })); }
 
-  // 1. the pool of liquid stocks for each day, from daily prices
+  // 1. the pool of liquid stocks for each day, from daily prices.
+  // Kept compact (numbers in typed arrays, one row per stock) so a year fits easily in the web version's memory.
   async function liquidPool(days, mine) {
     job.progress = 'Finding the trading days…';
     const cal = await get(`${PAPER}/v2/calendar?start=${new Date(Date.now() - (days * 1.5 + 60) * 864e5).toISOString().slice(0, 10)}&end=${etDay(Date.now() - 864e5)}`);
@@ -58,42 +59,40 @@ function startOrb({ getSettings, log }) {
     const assets = await get(`${PAPER}/v2/assets?status=active&asset_class=us_equity`);
     const syms = assets.filter(a => a.tradable && ['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS'].includes(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
     const start = new Date(Date.parse(warm[0] || tradeDays[0]) - 45 * 864e5).toISOString().slice(0, 10), end = tradeDays[tradeDays.length - 1] + 'T23:59:59Z';
-    const elig = {}; for (const d of tradeDays) elig[d] = new Map(); // day -> sym -> { atr, prev }
-    const want = new Set(tradeDays);
+    const dayIx = new Map(tradeDays.map((d, i) => [d, i]));
+    const rows = []; // { sym, atr: Float32Array(days), prev: Float32Array(days) }; atr 0 = not in the pool that day
     for (let i = 0; i < syms.length; i += 300) {
       if (!mine()) return null;
       job.progress = `Daily prices for all stocks: ${Math.min(100, Math.round(i / syms.length * 100))}%`; job.tick = Date.now();
       const daily = await bars(syms.slice(i, i + 300), '1Day', start, end);
       for (const [sym, list] of Object.entries(daily)) {
+        let row = null;
         for (let k = 20; k < list.length; k++) {
-          const day = etDay(list[k].time * 1000 + 12 * 3600e3); if (!want.has(day)) continue;
+          const di = dayIx.get(etDay(list[k].time * 1000 + 12 * 3600e3)); if (di == null) continue;
           const prev = list[k - 1].close; if (!(prev > 5)) continue;
           let tr = 0, v = 0;
           for (let j = k - 14; j < k; j++) tr += Math.max(list[j].high, list[j - 1].close) - Math.min(list[j].low, list[j - 1].close);
           for (let j = k - 20; j < k; j++) v += list[j].volume;
           const atr = tr / 14;
-          if (atr >= 0.5 && v / 20 >= 1e6) elig[day].set(sym, { atr, prev });
+          if (atr >= 0.5 && v / 20 >= 1e6) {
+            if (!row) { row = { sym, atr: new Float32Array(tradeDays.length), prev: new Float32Array(tradeDays.length) }; rows.push(row); }
+            row.atr[di] = atr; row.prev[di] = prev;
+          }
         }
       }
     }
-    return { tradeDays, warm, elig };
+    return { tradeDays, warm, rows };
   }
 
-  // 2. each day's first 5 minute candle for every stock that is ever in the pool
-  async function openingBars(days, syms, mine) {
-    const ob = new Map(); // sym -> Map(day -> {o,h,l,c,v})
-    for (const s of syms) ob.set(s, new Map());
-    const chunks = []; for (let i = 0; i < syms.length; i += 200) chunks.push(syms.slice(i, i + 200));
-    const work = []; for (const d of days) for (const c of chunks) work.push([d, c]);
-    let done = 0;
-    await pool(work, 6, async ([day, list]) => {
-      if (!mine()) return;
-      const t = openUtc(day);
+  // 2. one day's first 5 minute candle for every stock in the pool (fetched 200 stocks a request)
+  async function openingBars(day, syms) {
+    const t = openUtc(day), out = new Map(), chunks = [];
+    for (let i = 0; i < syms.length; i += 200) chunks.push(syms.slice(i, i + 200));
+    await pool(chunks, 6, async list => {
       const b = await bars(list, '5Min', new Date(t).toISOString(), new Date(t + 60e3).toISOString());
-      for (const [sym, arr] of Object.entries(b)) { const x = arr.find(z => z.time * 1000 === t); if (x) ob.get(sym).set(day, x); }
-      if (++done % 20 === 0) { job.progress = `First 5 minutes of each day: ${Math.round(done / work.length * 100)}%`; job.tick = Date.now(); }
+      for (const [sym, arr] of Object.entries(b)) { const x = arr.find(z => z.time * 1000 === t); if (x) out.set(sym, x); }
     });
-    return ob;
+    return out;
   }
 
   // 3. replay one trade on 1 minute bars from 09:35 to the close
@@ -145,45 +144,48 @@ function startOrb({ getSettings, log }) {
     Object.assign(job, { running: true, error: '', result: null, at: Date.now(), tick: Date.now() });
     try {
       const P = await liquidPool(days, mine); if (!P) return;
-      const { tradeDays, warm, elig } = P;
-      const ever = new Set(); for (const d of tradeDays) for (const s of elig[d].keys()) ever.add(s);
-      const ob = await openingBars(warm.concat(tradeDays), [...ever], mine);
-      if (!mine()) return;
-      const allDays = warm.concat(tradeDays);
+      const { tradeDays, warm, rows } = P, allDays = warm.concat(tradeDays), syms = rows.map(r => r.sym);
+      const vol = rows.map(() => new Float32Array(allDays.length)); // opening 5 minute volume, per stock per day
       const results = VARIANTS.map(v => ({ ...v, trades: [] }));
-      let done = 0, inPlay = 0;
-      await pool(tradeDays, 3, async day => {
+      let inPlay = 0;
+      // day by day, in order: the first 5 minutes of every pool stock, then that day's stocks in play and their trades
+      for (let d = 0; d < allDays.length; d++) {
         if (!mine()) return;
-        const di = allDays.indexOf(day), prior = allDays.slice(Math.max(0, di - 14), di), picks = [];
-        for (const [sym, e] of elig[day]) {
-          const m = ob.get(sym), b = m && m.get(day); if (!b) continue;
-          const hist = prior.map(d => m.get(d)).filter(Boolean); if (hist.length < 7) continue;
-          const avg = hist.reduce((a, x) => a + x.volume, 0) / hist.length; if (!(avg > 0)) continue;
-          const rv = b.volume / avg, dir = b.close > b.open ? 1 : b.close < b.open ? -1 : 0;
-          if (rv >= 1 && dir) picks.push({ day, sym, rv, dir, orh: b.high, orl: b.low, atr: e.atr, prev: e.prev });
-        }
-        picks.sort((a, b) => b.rv - a.rv);
-        const top = picks.slice(0, 20);
-        if (top.length) {
-          inPlay += top.length;
-          const t = openUtc(day);
-          const m1 = await bars(top.map(p => p.sym), '1Min', new Date(t + 5 * 60e3).toISOString(), new Date(t + 390 * 60e3 - 1000).toISOString());
-          top.forEach((p, rank) => {
-            const one = (m1[p.sym] || []).filter(b => etDay(b.time * 1000) === day && etMin(b.time * 1000) >= 575 && etMin(b.time * 1000) < 960);
-            if (one.length < 30) return;
-            for (const r of results) {
-              if (rank >= r.top || (r.side === 'long' && p.dir < 0)) continue;
-              const x = replay(one, p, r.k, r.slip); if (x) r.trades.push(x);
-            }
+        const day = allDays[d], ob = await openingBars(day, syms), ti = d - warm.length;
+        rows.forEach((r, i) => { const b = ob.get(r.sym); if (b) vol[i][d] = b.volume; });
+        if (ti >= 0) {
+          const picks = [];
+          rows.forEach((r, i) => {
+            if (!(r.atr[ti] > 0)) return;
+            const b = ob.get(r.sym); if (!b) return;
+            let sum = 0, n = 0; for (let k = Math.max(0, d - 14); k < d; k++) if (vol[i][k] > 0) { sum += vol[i][k]; n++; }
+            if (n < 7) return;
+            const rv = b.volume / (sum / n), dir = b.close > b.open ? 1 : b.close < b.open ? -1 : 0;
+            if (rv >= 1 && dir) picks.push({ day, sym: r.sym, rv, dir, orh: b.high, orl: b.low, atr: r.atr[ti], prev: r.prev[ti] });
           });
+          picks.sort((a, b) => b.rv - a.rv);
+          const top = picks.slice(0, 20);
+          if (top.length) {
+            inPlay += top.length;
+            const t = openUtc(day);
+            const m1 = await bars(top.map(p => p.sym), '1Min', new Date(t + 5 * 60e3).toISOString(), new Date(t + 390 * 60e3 - 1000).toISOString());
+            top.forEach((p, rank) => {
+              const one = (m1[p.sym] || []).filter(b => etDay(b.time * 1000) === day && etMin(b.time * 1000) >= 575 && etMin(b.time * 1000) < 960);
+              if (one.length < 30) return;
+              for (const r of results) {
+                if (rank >= r.top || (r.side === 'long' && p.dir < 0)) continue;
+                const x = replay(one, p, r.k, r.slip); if (x) r.trades.push(x);
+              }
+            });
+          }
         }
-        done++; job.progress = `Testing day by day: ${done} of ${tradeDays.length} done`; job.tick = Date.now();
-      });
+        job.progress = ti < 0 ? `Warming up: ${d + 1} of ${warm.length} days` : `Testing day by day: ${ti + 1} of ${tradeDays.length} done`; job.tick = Date.now();
+      }
       if (!mine()) return;
       for (const r of results) Object.assign(r, stats(r.trades));
       const main = results.find(r => r.main), t = main.trades;
       job.result = {
-        days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], pool: ever.size, inPlay,
+        days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], pool: rows.length, inPlay,
         variants: results.map(({ trades, ...r }) => r),
         bySide: ['long', 'short'].map(s => ({ label: s === 'long' ? 'Long (green first candle)' : 'Short (red first candle)', ...stats(t.filter(x => x.side === s)) })),
         byPrice: bucket(t, 'price', [5, 10, 20, 50, 100, 1e9], (lo, hi) => hi > 1e8 ? `$${lo}+` : `$${lo}–$${hi}`),
@@ -192,7 +194,7 @@ function startOrb({ getSettings, log }) {
         trades: t.slice().sort((a, b) => b.t - a.t).slice(0, 200),
       };
       job.progress = 'Done';
-      log(`ORB backtest finished: ${tradeDays.length} days, pool ${ever.size}, ${main.n} trades ${main.totalR.toFixed(1)}R`);
+      log(`ORB backtest finished: ${tradeDays.length} days, pool ${rows.length}, ${main.n} trades ${main.totalR.toFixed(1)}R`);
     } catch (e) { if (mine()) { job.error = e.message; job.progress = ''; } log('ORB backtest failed: ' + e.message); }
     finally { if (mine()) job.running = false; }
   }
