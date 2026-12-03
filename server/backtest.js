@@ -122,11 +122,13 @@ function startBacktest({ getSettings, log }) {
       if (!list) continue;
       const d = strat.check(list, { price }, v.candle);
       if (d.skip) continue;
-      const entry = price * (1 + SLIP), dist = entry - d.stop;
+      // where the stop goes: the video's third of a unit under the cross, half a unit, or just under the low of day
+      const stop0 = v.stop === 'lod' && d.why && d.why.low ? d.why.low * 0.998 : v.stop === 'half' ? d.entry - d.unit / 2 : d.stop;
+      const entry = price * (1 + SLIP), dist = entry - stop0;
       if (!(dist > 0) || dist / entry > 0.08) continue;
       // one trade per stock per day, like the live bot
       const R = dist, target = d.target;
-      let stop = d.stop, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null;
+      let stop = stop0, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null;
       const close = (px, tt) => { pnl += held * (px - entry); held = 0; exitT = tt; };
       for (let j = i + 1; j < one.length; j++) {
         const x = one[j], tt = x.time * 1000, mm = etMin(tt);
@@ -151,14 +153,17 @@ function startBacktest({ getSettings, log }) {
         if (mm >= 950) { close(x.close, tt); how = (half ? 'half at target, then ' : '') + 'end of day'; break; }
       }
       if (held > 0) { const last = one.filter(x => etDay(x.time * 1000) === pick.day).pop(); close(last.close, last.time * 1000); how = (half ? 'half at target, then ' : '') + 'end of day'; }
-      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: d.stop, target, r: pnl / R, how, price, chg, gap: pick.gap, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
+      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: stop0, target, r: pnl / R, how, price, chg, gap: pick.gap, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
     }
     return [];
   }
 
   // --- 3. the whole study ---
   const VARIANTS = [];
-  for (const candle of [5, 1]) for (const trail of ['half', 'trail', 'off']) VARIANTS.push({ candle, trail });
+  for (const candle of [5, 1]) for (const trail of ['half', 'trail', 'off']) VARIANTS.push({ candle, trail, stop: 'third', hours: 'all' });
+  // stop and time tests, on 5 minute candles with a fixed target: where the stop goes, and only trading 10:00-10:45 New York
+  for (const stop of ['third', 'half', 'lod']) for (const hours of ['all', 'early']) if (stop !== 'third' || hours !== 'all') VARIANTS.push({ candle: 5, trail: 'off', stop, hours, test: true });
+  const WINDOWS = { all: [570, 930], early: [600, 645] };
   function stats(list) {
     const n = list.length, w = list.filter(t => t.r > 0), l = list.filter(t => t.r <= 0);
     const gw = w.reduce((a, t) => a + t.r, 0), gl = -l.reduce((a, t) => a + t.r, 0), tot = gw - gl;
@@ -189,7 +194,7 @@ function startBacktest({ getSettings, log }) {
               const one = b[p.sym]; if (!one || one.length < 30) continue;
               stocks++;
               const pick = { ...p, day }, prep = { 1: prepare(one, 1), 5: prepare(one, 5) };
-              for (const r of results) r.trades.push(...replay(one, pick, { ...base, candle: r.candle, trail: r.trail }, prep[r.candle]));
+              for (const r of results) r.trades.push(...replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1] }, prep[r.candle]));
               await new Promise(r => setImmediate(r));
             }
           }
@@ -202,11 +207,13 @@ function startBacktest({ getSettings, log }) {
       for (const r of results) Object.assign(r, stats(r.trades));
       const data = { length: stocks };
       if (!mine()) return;
-      const best = results.filter(r => r.n >= 10).sort((a, b) => b.totalR - a.totalR)[0] || results[0];
+      const main = results.filter(r => !r.test);
+      const best = main.filter(r => r.n >= 10).sort((a, b) => b.totalR - a.totalR)[0] || main[0];
       const t = best.trades;
       job.result = {
         days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks: data.length, window: [base.startET, base.endET],
-        variants: results.map(({ trades, ...r }) => r),
+        variants: main.map(({ trades, ...r }) => r),
+        stopTests: results.filter(r => r.test || (r.candle === 5 && r.trail === 'off')).map(({ trades, ...r }) => r),
         best: { candle: best.candle, trail: best.trail },
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
         byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
