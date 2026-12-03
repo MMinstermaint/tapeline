@@ -26,6 +26,7 @@ const DEFAULTS = {
   startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK). Can run 4:00 (pre-market) to 20:00 (end of after-hours)
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
   timeStopMins: 15, candle: 5,          // candle size in minutes: 1 or 5
+  stopAt: 'third',                     // where the stop goes: 'third' (video: 1/3 of the move under the cross), 'half', 'lod' (just under the low of day)
   trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
 };
 
@@ -89,6 +90,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   let reasons = {};
   try { if (whyFile) reasons = JSON.parse(fs.readFileSync(whyFile, 'utf8')); } catch {}
   const saveReasons = () => { if (!whyFile) return; try { fs.writeFileSync(whyFile + '.tmp', JSON.stringify(reasons)); fs.renameSync(whyFile + '.tmp', whyFile); } catch (e) { log('Bot: could not save trade notes: ' + e.message); } };
+  // the stop setting: the strategy's own stop (a third of the move), half the move, or just under the low of day
+  const placeStop = (d, c) => { if (d.skip) return d; if (c.stopAt === 'lod' && d.why && d.why.low) d.stop = d.why.low * 0.998; else if (c.stopAt === 'half') d.stop = d.entry - d.unit / 2; return d; };
   const cfg = () => { const s = getSettings(); s.bot = Object.assign({}, DEFAULTS, s.bot || {}); return s.bot; };
   const logs = [];
   const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log('Bot: ' + msg); };
@@ -194,7 +197,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       let bars; try { bars = await getBars(s.sym); } catch { continue; }
       const m = indicators(oneMinute(bars, c.candle));
       if (!m.length) continue;
-      const d = strat.check(m, s, c.candle);
+      const d = placeStop(strat.check(m, s, c.candle), c);
       if (d.skip) continue;
       const minute = m[m.length - 1].time;
       if (seenCross.get(s.sym) === minute) continue;
@@ -266,8 +269,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       const legs = o.legs || [], tp = legs.find(l => l.type === 'limit'), sl = legs.find(l => l.type === 'stop'), mt = meta(o.client_order_id);
       if (Date.now() - Date.parse(o.filled_at) < c.timeStopMins * 60e3) continue;
       let unit;
-      if (mt) { const lv = stopLevel(o); if (lv == null || lv >= +o.filled_avg_price) continue; unit = mt.r * 3; }
-      else { if (!tp || !sl || tp.status === 'filled' || sl.status === 'filled' || tp.status === 'canceled') continue; unit = (+tp.limit_price - +sl.stop_price) * 0.75; }
+      if (mt) { const lv = stopLevel(o); if (lv == null || lv >= +o.filled_avg_price) continue; unit = Math.max(mt.t - +o.limit_price, mt.r); }
+      else { if (!tp || !sl || tp.status === 'filled' || sl.status === 'filled' || tp.status === 'canceled') continue; unit = +tp.limit_price - +o.filled_avg_price; }
       const p = st.positions.find(p => p.symbol === o.symbol);
       if (!p) continue;
       if (+p.current_price < +o.filled_avg_price + unit * 0.25) {
@@ -533,7 +536,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       const t = raw[i].time * 1000, min = etParts(t).min;
       if (etDay(t) !== today || min < 240 || min >= 1200) continue;
       const m = indicators(oneMinute(raw.slice(0, i + 1), c.candle));
-      const d = strat.check(m, { price: raw[i].close }, c.candle);
+      const d = placeStop(strat.check(m, { price: raw[i].close }, c.candle), c);
       if (d.skip === 'no cross' || d.skip === 'not enough candles') continue;
       const cur = m[m.length - 1], pctUp = (raw[i].close / s.prev - 1) * 100;
       let reason = d.skip || 'Setup passed: the bot would have bought here if it was in its 30 stocks and under its daily limits', ok = !d.skip;
@@ -575,6 +578,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
         if (k === 'strategy' && STRATEGIES[v]) c[k] = v;
         if (k === 'universe' && ['movers', 'active', 'watchlist'].includes(v)) c[k] = v;
         if (k === 'trail' && ['off', 'half', 'trail'].includes(v)) c[k] = v;
+        if (k === 'stopAt' && ['third', 'half', 'lod'].includes(v)) c[k] = v;
         if (k === 'candle') c[k] = +v === 1 ? 1 : 5;
         if (k === 'watchlist' && typeof v === 'string') c[k] = v.toUpperCase().slice(0, 300);
       }
