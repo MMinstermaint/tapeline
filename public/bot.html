@@ -64,6 +64,13 @@ form label input,form label select{color:var(--ink)}
 fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 12px}
 legend{font-size:12.5px;color:var(--mute);padding:0 4px}
 .help{color:var(--mute);font-size:12.5px;margin:0 0 10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:30px;padding:4px 12px}
+.seg button[aria-pressed=true]{background:var(--panel2);font-weight:700}
+.curve{height:200px;margin:12px 0}
+.curve svg{width:100%;height:100%;display:block}
+.perfHead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.perfHead h2{margin:0}
 #toast{position:fixed;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9}
 </style>
 <header><div class="wrap">
@@ -89,6 +96,18 @@ legend{font-size:12.5px;color:var(--mute);padding:0 4px}
     <div class="card"><h2>What the bot is doing</h2><div class="log" id="log"></div></div>
   </div>
   <div class="card"><h2>Orders today</h2><div class="tbl"><table><thead><tr><th>Time (UK)</th><th>Stock</th><th>Side</th><th class="n">Shares</th><th class="n">Filled at</th><th>Status</th><th class="n">Stop</th><th class="n">Target</th></tr></thead><tbody id="orders"></tbody></table></div></div>
+  <section class="card" id="perf">
+    <div class="perfHead"><h2>Performance</h2><span class="grow"></span><div class="seg" id="range"><button data-d="7">7 days</button><button data-d="30">30 days</button><button data-d="0" aria-pressed="true">All</button></div></div>
+    <div class="tiles" id="pTiles"></div>
+    <div class="curve" id="pCurve"></div>
+    <div class="grid2">
+      <div><h2 style="font-size:14px">By day</h2><div class="tbl"><table><thead><tr><th>Day</th><th class="n">Trades</th><th class="n">Won</th><th class="n">P&amp;L</th></tr></thead><tbody id="pDays"></tbody></table></div></div>
+      <div><h2 style="font-size:14px">By stock</h2><div class="tbl"><table><thead><tr><th>Stock</th><th class="n">Trades</th><th class="n">Won</th><th class="n">P&amp;L</th></tr></thead><tbody id="pSyms"></tbody></table></div></div>
+    </div>
+    <h2 style="font-size:14px;margin-top:14px">Every trade</h2>
+    <div class="tbl"><table><thead><tr><th>Day</th><th>Bought (UK)</th><th>Stock</th><th class="n">Shares</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">Stop</th><th class="n">Target</th><th>Closed by</th><th class="n">Held</th><th class="n">P&amp;L</th><th class="n">R</th></tr></thead><tbody id="pTrades"></tbody></table></div>
+    <p class="help" style="margin:10px 0 0">R = profit or loss measured in units of what the trade risked (stop distance × shares). +3R means it made three times its risk. The trades also show up in your Journal when it syncs.</p>
+  </section>
   <form class="card" id="setForm">
     <h2>Bot settings</h2>
     <p class="help">These are saved straight away when you press Save, even while the bot is running.</p>
@@ -176,4 +195,39 @@ $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
 refresh();setInterval(refresh,3000);
+/* ---------- performance ---------- */
+let H=[],RANGE=0;
+const dayStr=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
+const held=ms=>{const m=Math.round(ms/60000);return m<60?m+'m':Math.floor(m/60)+'h '+(m%60)+'m'};
+function tile(k,v,s,c){return `<div class="tile"><div class="k">${k}</div><div class="v ${c||''}">${v}</div><div class="s">${s||''}</div></div>`}
+function group(list,key){const m=new Map();for(const t of list){const g=m.get(t[key])||{k:t[key],n:0,w:0,p:0};g.n++;if(t.pnl>0)g.w++;g.p+=t.pnl;m.set(t[key],g)}return [...m.values()]}
+function renderPerf(){
+  const cut=RANGE?new Date(Date.now()-RANGE*864e5).toISOString().slice(0,10):'';
+  const all=H.filter(t=>!cut||t.day>=cut),done=all.filter(t=>t.pnl!=null);
+  const wins=done.filter(t=>t.pnl>0),loss=done.filter(t=>t.pnl<=0);
+  const sum=a=>a.reduce((x,t)=>x+t.pnl,0),tot=sum(done),gw=sum(wins),gl=-sum(loss);
+  const rs=done.filter(t=>t.r!=null),avgR=rs.length?rs.reduce((x,t)=>x+t.r,0)/rs.length:null;
+  $('pTiles').innerHTML=
+    tile('Total P&amp;L',money(tot),`${done.length} closed trade${done.length===1?'':'s'}${all.length>done.length?', '+(all.length-done.length)+' open':''}`,cls(tot))+
+    tile('Win rate',done.length?Math.round(wins.length/done.length*100)+'%':'–',`${wins.length} won, ${loss.length} lost (video claims ~60%)`)+
+    tile('Average win',wins.length?money(gw/wins.length):'–','','pos')+
+    tile('Average loss',loss.length?money(-gl/loss.length):'–','','neg')+
+    tile('Profit factor',gl>0?(gw/gl).toFixed(2):wins.length?'∞':'–','Won ÷ lost. Over 1 makes money')+
+    tile('Average R',avgR!=null?(avgR>0?'+':'')+avgR.toFixed(2)+'R':'–','Per trade, in units of risk',cls(avgR));
+  // equity curve: running P&L after each closed trade
+  const pts=[0];let run=0;for(const t of done.slice().sort((a,b)=>a.out-b.out)){run+=t.pnl;pts.push(run)}
+  if(pts.length<2){$('pCurve').innerHTML='<div class="help" style="padding-top:80px;text-align:center">The running P&amp;L line appears here after the first closed trade.</div>'}
+  else{const W=1000,Hh=200,pad=8,lo=Math.min(0,...pts),hi=Math.max(0,...pts),rng=hi-lo||1;
+    const x=i=>pad+i*(W-2*pad)/(pts.length-1),y=v=>pad+(hi-v)/rng*(Hh-2*pad);
+    const line=pts.map((v,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+    const col=run>=0?'var(--up)':'var(--down)';
+    $('pCurve').innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none"><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)" stroke-dasharray="4 4"/><path d="${line}L${x(pts.length-1)},${y(0)}L${x(0)},${y(0)}Z" fill="${col}" opacity=".12"/><path d="${line}" fill="none" stroke="${col}" stroke-width="2.2" vector-effect="non-scaling-stroke"/></svg>`}
+  const rowsG=(g,f)=>g.length?g.map(x=>`<tr><td>${f(x.k)}</td><td class="n">${x.n}</td><td class="n">${x.w}</td><td class="n ${cls(x.p)}">${money(x.p)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">No closed trades yet</td></tr>';
+  $('pDays').innerHTML=rowsG(group(done,'day').sort((a,b)=>b.k<a.k?-1:1),dayStr);
+  $('pSyms').innerHTML=rowsG(group(done,'sym').sort((a,b)=>b.p-a.p),k=>'<b>'+esc(k)+'</b>');
+  $('pTrades').innerHTML=all.length?all.slice().sort((a,b)=>b.in-a.in).map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${uk(t.in)}</td><td><b>${esc(t.sym)}</b></td><td class="n">${t.qty}</td><td class="n">${px(t.entry)}</td><td class="n">${t.exit!=null?px(t.exit):'–'}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.out?held(t.out-t.in):'–'}</td><td class="n ${cls(t.pnl)}">${t.pnl!=null?money(t.pnl):'–'}</td><td class="n ${cls(t.r)}">${t.r!=null?(t.r>0?'+':'')+t.r.toFixed(1)+'R':'–'}</td></tr>`).join(''):'<tr><td colspan="12" style="color:var(--mute)">No bot trades yet. They appear here once the bot has traded.</td></tr>';
+}
+async function loadPerf(){try{const r=await fetch('/api/bot/history',{headers:{'X-Tapeline':'1'}});const j=await r.json();if(r.ok){H=j.trades||[];renderPerf()}else{H=[];renderPerf()}}catch(e){}}
+$('range').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;RANGE=+b.dataset.d;for(const x of $('range').children)x.setAttribute('aria-pressed',x===b);renderPerf()};
+renderPerf();loadPerf();setInterval(loadPerf,60000);
 </script>

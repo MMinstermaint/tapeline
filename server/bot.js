@@ -256,7 +256,58 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
   }, 5000);
   if (cfg().on) setTimeout(() => cleanup().catch(() => {}), 5000);
 
+  // --- performance: every bot trade so far, from the paper account's order history ---
+  // A trade = one bot entry (buy) and the sells that closed it the same day (its stop, its target,
+  // or a bot exit: time stop, Stop button, end of day).
+  let histCache = null;
+  async function history() {
+    if (histCache && Date.now() - histCache.at < 60e3) return histCache.data;
+    const all = [];
+    let until = '';
+    for (let page = 0; page < 20; page++) {
+      const list = await call('GET', `${PAPER}/v2/orders?status=closed&nested=true&limit=500&direction=desc&after=${new Date(Date.now() - 365 * 864e5).toISOString()}${until ? '&until=' + until : ''}`);
+      for (const o of list) if (o.client_order_id.startsWith(TAG) || o.client_order_id.startsWith(XTAG)) all.push(o);
+      if (list.length < 500) break;
+      until = list[list.length - 1].submitted_at;
+    }
+    const fills = []; // { sym, day, t, side, qty, price, entry: order or null }
+    const seen = new Set();
+    for (const o of all) {
+      for (const x of [o, ...(o.legs || [])]) {
+        if (seen.has(x.id) || !(+x.filled_qty > 0)) continue; seen.add(x.id);
+        fills.push({ sym: x.symbol, t: Date.parse(x.filled_at), side: x.side, qty: +x.filled_qty, price: +x.filled_avg_price, entry: x === o && o.client_order_id.startsWith(TAG) ? o : null,
+          how: x === o ? (o.client_order_id.startsWith(XTAG) ? 'bot exit' : '') : x.type === 'stop' ? 'stop' : 'target' });
+      }
+    }
+    fills.sort((a, b) => a.t - b.t);
+    const trades = [], open = new Map();
+    for (const f of fills) {
+      if (f.side === 'buy' && f.entry) {
+        const legs = f.entry.legs || [], sl = legs.find(l => l.type === 'stop'), tp = legs.find(l => l.type === 'limit');
+        const tr = { sym: f.sym, day: etDay(f.t), in: f.t, qty: f.qty, entry: f.price, stop: sl ? +sl.stop_price : null, target: tp ? +tp.limit_price : null, sold: 0, cash: -f.qty * f.price, out: null, how: '' };
+        trades.push(tr); open.set(f.sym, tr);
+      } else if (f.side === 'sell') {
+        const tr = open.get(f.sym); if (!tr) continue;
+        tr.sold += f.qty; tr.cash += f.qty * f.price; tr.out = f.t; tr.how = f.how;
+        if (tr.sold >= tr.qty) open.delete(f.sym);
+      }
+    }
+    const data = trades.map(t => {
+      const closed = t.sold >= t.qty, pnl = closed ? t.cash : null, risk = t.stop != null ? (t.entry - t.stop) * t.qty : null;
+      return { sym: t.sym, day: t.day, in: t.in, out: closed ? t.out : null, qty: t.qty, entry: t.entry, exit: closed ? (t.cash + t.qty * t.entry) / t.qty : null,
+        stop: t.stop, target: t.target, pnl, r: pnl != null && risk > 0 ? pnl / risk : null, how: closed ? t.how : 'open' };
+    });
+    histCache = { at: Date.now(), data };
+    return data;
+  }
+
   async function handle(req, res, p, readBody, json) {
+    if (p === '/api/bot/history') {
+      if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
+      if (!ready()) { json(res, 400, { error: why() }); return true; }
+      try { json(res, 200, { trades: await history() }); } catch (e) { json(res, 502, { error: e.message }); }
+      return true;
+    }
     if (p !== '/api/bot') return false;
     if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
     if (req.method === 'POST') {
