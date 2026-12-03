@@ -162,7 +162,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label class="opt"><input type="radio" name="trail" value="off"><span>Fixed target, no trailing<small>Exactly as in the video: sell everything at the target or the stop.</small></span></label>
     </fieldset>
     <div class="row">
-      <label>Candle size<select name="candle"><option value="5">5 minute</option><option value="1">1 minute</option></select></label>
+      <label>Candle size<select name="candle"><option value="5">5 minute</option><option value="1">1 minute</option></select></label><label>Stop goes<select name="stopAt"><option value="third">⅓ of the move (video)</option><option value="half">½ of the move</option><option value="lod">Just under the low of day</option></select></label>
       <label>Risk per trade ($)<input type="number" name="risk" min="1" step="1"></label>
       <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
       <label>Stop for the day after losing ($)<input type="number" name="maxLoss" min="1" step="1"></label>
@@ -226,7 +226,7 @@ function render(j){
 function fill(c){
   const f=$('setForm');
   for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])f.elements[k].value=c[k];
-  f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);
+  f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);f.elements.stopAt.value=c.stopAt||'third';
   for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
   for(const r of f.querySelectorAll('[name=trail]'))r.checked=r.value===c.trail;
   $('watchlist').value=c.watchlist||'';$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);ukHint();
@@ -238,7 +238,7 @@ $('pauseBtn').onclick=()=>act('pause');
 $('stopBtn').onclick=()=>act('stop');
 $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
   for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat'])s[k]=f.elements[k].value;
-  s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
+  s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.stopAt=f.elements.stopAt.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
 function ukHint(){for(const k of ['start','end']){const v=$(k+'ET').value;$(k+'Uk').textContent=v?'= '+nyToUk(toMin(v))+' UK, '+({pre:'pre-market',regular:'regular hours',post:'after-hours'}[sesOf(toMin(v)-(k==='end'?1:0))]):''}}
