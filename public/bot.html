@@ -147,6 +147,25 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <p class="help" style="margin:10px 0 0">Backtests are estimates. Entries assume a fill at the price when the cross happened plus 0.1%, and if a candle touched both the stop and the target it counts the stop. Real fills on fast small caps can be worse. A small number of trades (under 30 or so) can easily be luck.</p>
     </div>
   </section>
+  <section class="card" id="orb">
+    <div class="perfHead"><h2>Backtest: Opening Range Breakout (Stocks in Play)</h2><span class="grow"></span>
+      <label style="font-size:12.5px;color:var(--mute)">Past <select id="orbDays"><option value="60">60 days</option><option value="125">6 months</option><option value="250" selected>1 year</option></select></label>
+      <button class="primary" id="orbRun" style="background:var(--sig);border-color:var(--sig)">Run ORB backtest</button></div>
+    <p class="help">The strategy from Zarattini, Barbon &amp; Aziz. Each morning at 09:35 New York it takes the 20 stocks with the most unusual volume in their first 5 minutes (over $5, daily range $0.50+, 1M+ shares a day). If that first 5 minute candle is green it buys a break above its high; if red, it shorts a break below its low. Stop: 10% of the stock's average daily range (ATR) from the entry. Otherwise it holds to the close. A cent of slippage (or 0.02%) is charged on every entry and stop. Results in R.</p>
+    <p id="orbStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
+    <div id="orbOut" hidden>
+      <div class="tbl"><table><thead><tr><th>Test</th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg win</th><th class="n">Avg loss</th><th class="n">Avg per trade</th><th class="n">Total</th><th class="n">Profit factor</th><th class="n">Best trade</th></tr></thead><tbody id="orbVar"></tbody></table></div>
+      <p id="orbSum" style="margin:12px 0"></p>
+      <div class="grid2">
+        <div><h2 style="font-size:14px">Long vs short</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="orbSide"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By price</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="orbPrice"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By relative volume in the first 5 minutes</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="orbRv"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By month</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total</th></tr></thead><tbody id="orbMonth"></tbody></table></div></div>
+      </div>
+      <h2 style="font-size:14px;margin-top:14px">Trades in the main test (latest 200)</h2>
+      <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Time (NY)</th><th>Stock</th><th>Side</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Exit</th><th>Closed by</th><th class="n">Rel vol</th><th class="n">Result</th></tr></thead><tbody id="orbTrades"></tbody></table></div>
+    </div>
+  </section>
   <form class="card" id="setForm">
     <h2>Bot settings</h2>
     <p class="help">These are saved straight away when you press Save, even while the bot is running.</p>
@@ -306,6 +325,21 @@ function renderBt(j){
 async function btPoll(){try{const r=await fetch('/api/bot/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderBt(j);if(j.running)setTimeout(btPoll,1500)}catch(e){}}
 $('btRun').onclick=async()=>{try{const r=await fetch('/api/bot/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('btDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderBt(j);setTimeout(btPoll,1000)}catch(e){toast(e.message)}};
 btPoll();
+/* ---------- ORB backtest ---------- */
+const orbName=v=>`${v.side==='long'?'Long only':'Long + short'}, stop ${Math.round(v.k*100)}% ATR, top ${v.top}${v.slip?'':', no slippage'}${v.main?' (main)':''}`;
+function renderOrb(j){
+  $('orbRun').disabled=j.running;
+  $('orbStatus').textContent=j.running?('Running… '+(j.progress||'')):j.error?('ORB backtest failed: '+j.error):'';
+  const r=j.result;$('orbOut').hidden=!r;if(!r)return;
+  $('orbVar').innerHTML=r.variants.map(v=>`<tr style="${v.main?'font-weight:700':''}"><td>${orbName(v)}</td><td class="n">${v.n}</td><td class="n">${PCT(v.win)}</td><td class="n pos">${R(v.avgWin)}</td><td class="n neg">${R(v.avgLoss)}</td><td class="n ${cls(v.avgR)}">${R(v.avgR)}</td><td class="n ${cls(v.totalR)}">${R(v.totalR)}</td><td class="n">${v.pf!=null?v.pf.toFixed(2):'–'}</td><td class="n">${R(v.best)}</td></tr>`).join('');
+  const m=r.variants.find(v=>v.main);
+  $('orbSum').innerHTML=`${r.days} trading days (${esc(r.from)} to ${esc(r.to)}), ${r.pool} liquid stocks in the pool. Main test: <b>${m.n} trades, ${PCT(m.win)} won, ${R(m.avgR)} a trade</b> (at $50 risk a trade that's about ${m.totalR>=0?'+':'-'}$${Math.abs(Math.round(m.totalR*50)).toLocaleString('en-US')} over the period).`;
+  $('orbSide').innerHTML=btRows(r.bySide);$('orbPrice').innerHTML=btRows(r.byPrice);$('orbRv').innerHTML=btRows(r.byRv);$('orbMonth').innerHTML=btRows(r.byMonth);
+  $('orbTrades').innerHTML=r.trades.map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${new Date(t.t).toLocaleTimeString('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'})}</td><td><b>${esc(t.sym)}</b></td><td>${t.side}</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.exit)}</td><td>${t.how==='stop'?'stop':'held to close'}</td><td class="n">${t.rv.toFixed(1)}x</td><td class="n ${cls(t.r)}">${R(t.r)}</td></tr>`).join('');
+}
+async function orbPoll(){try{const r=await fetch('/api/bot/orb',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderOrb(j);if(j.running)setTimeout(orbPoll,2000)}catch(e){}}
+$('orbRun').onclick=async()=>{try{const r=await fetch('/api/bot/orb',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('orbDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderOrb(j);setTimeout(orbPoll,1000)}catch(e){toast(e.message)}};
+orbPoll();
 /* ---------- why the bot bought ---------- */
 const vol=v=>v==null?'–':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'K':String(Math.round(v));
 function whyHtml(w){
