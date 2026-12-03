@@ -71,12 +71,19 @@ const STRATEGIES = {
       const entry = s.price, unit = entry - lo;
       if (!(entry >= cur.vwap)) return { skip: 'price under VWAP' };
       if (unit / entry < 0.01) return { skip: 'move off the low too small' };
-      return { entry, unit, stop: entry - unit / 3, target: entry + unit };
+      return { entry, unit, stop: entry - unit / 3, target: entry + unit,
+        why: { low: lo, lowAt: today[loI].time * 1000, ema: cur.ema, vwap: cur.vwap, prevEma: prev.ema, prevVwap: prev.vwap, emaRise: (e5[k] / e5[0] - 1) * 100, candles: mins } };
     } },
 };
 const etMin = ms => etParts(ms).min;
 
-function startBot({ engine, getSettings, saveSettings, log, getBars }) {
+function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) {
+  // why each trade was taken (the numbers at the moment of the cross), kept in bot-trades.json by order id
+  const fs = require('fs'), path = require('path');
+  const whyFile = dataDir ? path.join(dataDir, 'bot-trades.json') : null;
+  let reasons = {};
+  try { if (whyFile) reasons = JSON.parse(fs.readFileSync(whyFile, 'utf8')); } catch {}
+  const saveReasons = () => { if (!whyFile) return; try { fs.writeFileSync(whyFile + '.tmp', JSON.stringify(reasons)); fs.renameSync(whyFile + '.tmp', whyFile); } catch (e) { log('Bot: could not save trade notes: ' + e.message); } };
   const cfg = () => { const s = getSettings(); s.bot = Object.assign({}, DEFAULTS, s.bot || {}); return s.bot; };
   const logs = [];
   const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log('Bot: ' + msg); };
@@ -168,7 +175,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
       if (now.symbols.has(s.sym)) { skip('already traded it today'); continue; }
       if (st.positions.some(p => p.symbol === s.sym)) { skip('already holding it'); continue; }
       st.busy.add(s.sym);
-      try { await enter(s.sym, d, c); }
+      try { await enter(s.sym, d, c, s); }
       catch (e) { note(`Could not buy ${s.sym}: ${e.message}`, 'err'); }
       finally { setTimeout(() => st.busy.delete(s.sym), 60e3); }
     }
@@ -177,7 +184,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
   const tick = p => p >= 1 ? 0.01 : 0.0001;
   const rnd = (p, dir) => { const t = tick(p); return +(dir > 0 ? Math.ceil(p / t - 1e-9) * t : Math.floor(p / t + 1e-9) * t).toFixed(p >= 1 ? 2 : 4); };
 
-  async function enter(sym, d, c) {
+  async function enter(sym, d, c, s) {
     const q = await call('GET', `${DATA}/v2/stocks/${sym}/quotes/latest?feed=${getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip'}`);
     const bid = +q.quote.bp, ask = +q.quote.ap;
     if (!(bid > 0 && ask > 0)) return note(`${sym} crossed but skipped: no live quote`, 'skip');
@@ -196,6 +203,12 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     const body = { symbol: sym, qty: String(qty), side: 'buy', type: 'limit', limit_price: String(entry), time_in_force: 'gtc', client_order_id: id, stop_loss: { stop_price: String(stop) } };
     if (trailing) body.order_class = 'oto'; else { body.order_class = 'bracket'; body.take_profit = { limit_price: String(target) }; }
     const o = await call('POST', `${PAPER}/v2/orders`, body);
+    if (s) {
+      reasons[id] = { t: Date.now(), sym, ...d.why, price: s.price, prevClose: s.prev, chg: (s.price / s.prev - 1) * 100, rv: engine.rvol(s), float: s.float, hod: s.hod, vol: s.vol,
+        bid, ask, spread, limit: entry, stop, target, qty, risk: qty * dist, unit: d.unit, trail: c.trail, universe: c.universe,
+        news: s.news ? { text: s.news.text, t: s.news.t, cat: s.news.cat, source: s.news.source } : null };
+      saveReasons();
+    }
     note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (risk $${(qty * dist).toFixed(0)})`, 'buy');
     st.orders.unshift(o);
     // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
@@ -363,7 +376,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
       if (f.side === 'buy' && f.entry) {
         const legs = f.entry.legs || [], sl = legs.find(l => l.type === 'stop'), tp = legs.find(l => l.type === 'limit'), mt = meta(f.entry.client_order_id);
         const stop = mt ? +(+f.entry.limit_price - mt.r).toFixed(4) : sl ? +sl.stop_price : null;
-        const tr = { sym: f.sym, day: etDay(f.t), in: f.t, qty: f.qty, entry: f.price, stop, target: mt ? mt.t : tp ? +tp.limit_price : null, sold: 0, cash: -f.qty * f.price, out: null, how: '', trail: mt ? mt.m : '' };
+        const tr = { cid: f.entry.client_order_id, sym: f.sym, day: etDay(f.t), in: f.t, qty: f.qty, entry: f.price, stop, target: mt ? mt.t : tp ? +tp.limit_price : null, sold: 0, cash: -f.qty * f.price, out: null, how: '', trail: mt ? mt.m : '' };
         trades.push(tr); open.set(f.sym, tr);
       } else if (f.side === 'sell') {
         const tr = open.get(f.sym); if (!tr) continue;
@@ -375,7 +388,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     }
     const data = trades.map(t => {
       const closed = t.sold >= t.qty, pnl = closed ? t.cash : null, risk = t.stop != null ? (t.entry - t.stop) * t.qty : null;
-      return { sym: t.sym, day: t.day, in: t.in, out: closed ? t.out : null, qty: t.qty, entry: t.entry, exit: closed ? (t.cash + t.qty * t.entry) / t.qty : null,
+      return { why: reasons[t.cid] || null, sym: t.sym, day: t.day, in: t.in, out: closed ? t.out : null, qty: t.qty, entry: t.entry, exit: closed ? (t.cash + t.qty * t.entry) / t.qty : null,
         stop: t.stop, target: t.target, pnl, r: pnl != null && risk > 0 ? pnl / risk : null, how: closed ? t.how : 'open' };
     });
     histCache = { at: Date.now(), data };
@@ -418,7 +431,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars }) {
     json(res, 200, { settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
       ready: !!ready(), why: why(), error: st.error, open: !!(st.clock && st.clock.is_open), equity: st.account ? +st.account.equity : null,
       pnl: sum.pnl, trades: sum.trades, rows: sum.rows,
-      orders: st.orders.slice(0, 50).map(o => ({ t: o.submitted_at, sym: o.symbol, side: o.side, qty: o.qty, filled: o.filled_qty, avg: o.filled_avg_price, limit: o.limit_price, status: o.status, exit: o.client_order_id.startsWith(XTAG),
+      reasons: Object.fromEntries(st.orders.filter(o => reasons[o.client_order_id]).map(o => [o.client_order_id, reasons[o.client_order_id]])),
+      orders: st.orders.slice(0, 50).map(o => ({ id: o.client_order_id, t: o.submitted_at, sym: o.symbol, side: o.side, qty: o.qty, filled: o.filled_qty, avg: o.filled_avg_price, limit: o.limit_price, status: o.status, exit: o.client_order_id.startsWith(XTAG),
         legs: (o.legs || []).map(l => ({ type: l.type, price: l.limit_price || l.stop_price, status: l.status, avg: l.filled_avg_price })) })),
       log: logs.slice(0, 100) });
     return true;
