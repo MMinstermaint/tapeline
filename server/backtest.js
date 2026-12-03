@@ -29,17 +29,17 @@ const etDay = ms => { const l = etLocal(ms), k = Math.floor(l / 864e5); let v = 
 const etMin = ms => Math.floor((etLocal(ms) % 864e5) / 60e3);
 
 function startBacktest({ getSettings, log }) {
-  const job = { running: false, progress: '', error: '', result: null, at: 0 };
+  const job = { running: false, progress: '', error: '', result: null, at: 0, gen: 0 };
   const H = () => { const s = getSettings(); return { 'APCA-API-KEY-ID': s.alpacaKey, 'APCA-API-SECRET-KEY': s.alpacaSecret }; };
   const feed = () => getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip';
   async function get(url, tries = 4) {
     for (let i = 0; ; i++) {
       let r;
-      try { r = await fetch(url, { headers: H() }); } catch (e) { if (i >= tries) throw new Error(`can't reach ${new URL(url).host}`); await new Promise(r => setTimeout(r, 1000 * (i + 1))); continue; }
-      if (r.status === 429 && i < tries) { await new Promise(r => setTimeout(r, 3000 * (i + 1))); continue; }
+      try { r = await fetch(url, { headers: H(), signal: AbortSignal.timeout(30000) }); } catch (e) { if (i >= tries) throw new Error(`can't reach ${new URL(url).host}`); await new Promise(r => setTimeout(r, 1000 * (i + 1))); continue; }
+      if ((r.status === 429 || r.status >= 500) && i < tries) { await new Promise(r => setTimeout(r, 3000 * (i + 1))); continue; }
       if (r.status === 401 || r.status === 403) throw new Error('Alpaca rejected the keys. Check them in Settings.');
       if (!r.ok) throw new Error(`Alpaca ${r.status}: ${(await r.text()).slice(0, 160)}`);
-      return r.json();
+      try { return await r.json(); } catch (e) { if (i >= tries) throw new Error('Alpaca stopped sending data part-way. Try again.'); }
     }
   }
   async function bars(symbols, tf, start, end) {
@@ -169,29 +169,39 @@ function startBacktest({ getSettings, log }) {
   async function run(opts) {
     const s = getSettings(), c = Object.assign({}, s.bot || {});
     const days = Math.min(60, Math.max(5, +opts.days || 20));
+    const gen = ++job.gen, mine = () => gen === job.gen;
     job.running = true; job.error = ''; job.result = null; job.at = Date.now();
     try {
       const { tradeDays, picks } = await universe(days, 1, 50);
-      // 1 minute bars for each day's gappers (from 3 days before, so the 9 EMA has history like the live chart)
-      const data = []; // { pick, one }
-      for (let k = 0; k < tradeDays.length; k++) {
-        const day = tradeDays[k], list = picks[day];
-        job.progress = `Minute-by-minute prices: day ${k + 1} of ${tradeDays.length} (${day})`;
-        if (!list.length) continue;
-        const from = new Date(Date.parse(day) - 4 * 864e5).toISOString(), to = new Date(Date.parse(day) + 864e5).toISOString();
-        const b = await bars(list.map(p => p.sym), '1Min', from, to);
-        for (const p of list) if (b[p.sym] && b[p.sym].length) data.push({ pick: { ...p, day }, one: b[p.sym] });
-      }
       // the whole session (09:30-15:30), not just the bot's window, so the time-of-day table shows which hours work
       const base = { startET: 570, endET: 930, timeStopMins: c.timeStopMins ?? 15, minChg: 0 };
-      const results = [], prep = { 1: data.map(d => prepare(d.one, 1)), 5: data.map(d => prepare(d.one, 5)) };
-      for (let k = 0; k < VARIANTS.length; k++) {
-        const v = { ...base, ...VARIANTS[k] };
-        job.progress = `Replaying the strategy: test ${k + 1} of ${VARIANTS.length}`;
-        let trades = [];
-        for (let n = 0; n < data.length; n++) { trades = trades.concat(replay(data[n].one, data[n].pick, v, prep[v.candle][n])); if (n % 20 === 0) await new Promise(r => setImmediate(r)); }
-        results.push({ ...VARIANTS[k], trades, ...stats(trades) });
+      const results = VARIANTS.map(v => ({ ...v, trades: [] }));
+      // Each day: download that day's 1 minute bars for its gappers (04:00 to 16:00 New York; premarket warms up
+      // the 9 EMA), replay every test on them straight away, then let the bars go, so memory stays small.
+      // Three days download at a time.
+      let done = 0, stocks = 0, next = 0;
+      async function worker() {
+        while (next < tradeDays.length) {
+          const day = tradeDays[next++], list = picks[day];
+          if (list.length) {
+            const b = await bars(list.map(p => p.sym), '1Min', day + 'T08:00:00Z', day + 'T21:01:00Z');
+            for (const p of list) {
+              const one = b[p.sym]; if (!one || one.length < 30) continue;
+              stocks++;
+              const pick = { ...p, day }, prep = { 1: prepare(one, 1), 5: prepare(one, 5) };
+              for (const r of results) r.trades.push(...replay(one, pick, { ...base, candle: r.candle, trail: r.trail }, prep[r.candle]));
+              await new Promise(r => setImmediate(r));
+            }
+          }
+          done++;
+          if (!mine()) return;
+          job.progress = `Testing day by day: ${done} of ${tradeDays.length} done`;
+        }
       }
+      await Promise.all([worker(), worker(), worker()]);
+      for (const r of results) Object.assign(r, stats(r.trades));
+      const data = { length: stocks };
+      if (!mine()) return;
       const best = results.filter(r => r.n >= 10).sort((a, b) => b.totalR - a.totalR)[0] || results[0];
       const t = best.trades;
       job.result = {
@@ -206,8 +216,8 @@ function startBacktest({ getSettings, log }) {
       };
       job.progress = 'Done';
       log(`Backtest finished: ${tradeDays.length} days, ${data.length} stock-days, best ${best.candle}m/${best.trail} ${best.n} trades ${best.totalR.toFixed(1)}R`);
-    } catch (e) { job.error = e.message; job.progress = ''; log('Backtest failed: ' + e.message); }
-    finally { job.running = false; }
+    } catch (e) { if (mine()) { job.error = e.message; job.progress = ''; } log('Backtest failed: ' + e.message); }
+    finally { if (mine()) job.running = false; }
   }
 
   async function handle(req, res, p, readBody, json) {
@@ -216,7 +226,8 @@ function startBacktest({ getSettings, log }) {
     if (req.method === 'POST') {
       const s = getSettings();
       if (!(s.alpacaKey && s.alpacaSecret)) { json(res, 400, { error: 'Add your Alpaca keys in Settings first.' }); return true; }
-      if (job.running) { json(res, 409, { error: 'A backtest is already running.' }); return true; }
+      // a run that has gone 10 minutes is taken as stuck, and a new one replaces it
+      if (job.running && Date.now() - job.at < 10 * 60e3) { json(res, 409, { error: 'A backtest is already running.' }); return true; }
       let b = {}; try { b = JSON.parse(await readBody(req) || '{}'); } catch {}
       run(b);
     }
