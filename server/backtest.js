@@ -56,27 +56,31 @@ function startBacktest({ getSettings, log }) {
   // --- 1. the days and the gappers on each ---
   async function universe(days, minPrice, maxPrice) {
     job.progress = 'Finding the trading days…';
-    const cal = await get(`${PAPER}/v2/calendar?start=${new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10)}&end=${etDay(Date.now() - 864e5)}`);
+    const cal = await get(`${PAPER}/v2/calendar?start=${new Date(Date.now() - (days * 1.5 + 20) * 864e5).toISOString().slice(0, 10)}&end=${etDay(Date.now() - 864e5)}`);
     const tradeDays = cal.map(d => d.date).filter(d => d < etDay(Date.now())).slice(-days);
     job.progress = 'Loading the list of stocks…';
     const assets = await get(`${PAPER}/v2/assets?status=active&asset_class=us_equity`);
     const syms = assets.filter(a => a.tradable && ['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS'].includes(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
     const start = new Date(Date.parse(tradeDays[0]) - 40 * 864e5).toISOString().slice(0, 10), end = tradeDays[tradeDays.length - 1] + 'T23:59:59Z';
-    const daily = {};
-    for (let i = 0; i < syms.length; i += 300) {
-      job.progress = `Daily prices for all stocks: ${Math.min(100, Math.round(i / syms.length * 100))}%`;
-      Object.assign(daily, await bars(syms.slice(i, i + 300), '1Day', start, end));
-    }
     const picks = {}; // day -> [{ sym, gap, prev, avgVol }]
     for (const day of tradeDays) picks[day] = [];
-    for (const [sym, list] of Object.entries(daily)) {
-      for (let i = 1; i < list.length; i++) {
-        const day = etDay(list[i].time * 1000 + 12 * 3600e3);
-        if (!picks[day]) continue;
-        const prev = list[i - 1].close, open = list[i].open, gap = (open / prev - 1) * 100;
-        const past = list.slice(Math.max(0, i - 20), i), avgVol = past.reduce((a, b) => a + b.volume, 0) / (past.length || 1);
-        if (open >= minPrice && open <= maxPrice && gap >= 4 && avgVol >= 100e3) picks[day].push({ sym, gap, prev, avgVol });
+    // each batch of daily prices is turned into that day's gappers straight away and then let go,
+    // so a year of data never sits in memory at once
+    for (let i = 0; i < syms.length; i += 300) {
+      job.progress = `Daily prices for all stocks: ${Math.min(100, Math.round(i / syms.length * 100))}%`; job.tick = Date.now();
+      const daily = await bars(syms.slice(i, i + 300), '1Day', start, end);
+      for (const [sym, list] of Object.entries(daily)) {
+        for (let i = 1; i < list.length; i++) {
+          const day = etDay(list[i].time * 1000 + 12 * 3600e3);
+          if (!picks[day]) continue;
+          const prev = list[i - 1].close, open = list[i].open, gap = (open / prev - 1) * 100;
+          if (!(open >= minPrice && open <= maxPrice && gap >= 4)) continue;
+          let v = 0, n = 0; for (let j = Math.max(0, i - 20); j < i; j++) { v += list[j].volume; n++; }
+          const avgVol = v / (n || 1);
+          if (avgVol >= 100e3) picks[day].push({ sym, gap, prev, avgVol });
+        }
       }
+      for (const day of tradeDays) if (picks[day].length > 60) picks[day] = picks[day].sort((a, b) => b.gap - a.gap).slice(0, 25);
     }
     for (const day of tradeDays) picks[day] = picks[day].sort((a, b) => b.gap - a.gap).slice(0, 25);
     return { tradeDays, picks };
@@ -173,9 +177,9 @@ function startBacktest({ getSettings, log }) {
 
   async function run(opts) {
     const s = getSettings(), c = Object.assign({}, s.bot || {});
-    const days = Math.min(60, Math.max(5, +opts.days || 20));
+    const days = Math.min(250, Math.max(5, +opts.days || 20)); // up to a year of trading days
     const gen = ++job.gen, mine = () => gen === job.gen;
-    job.running = true; job.error = ''; job.result = null; job.at = Date.now();
+    job.running = true; job.error = ''; job.result = null; job.at = Date.now(); job.tick = Date.now();
     try {
       const { tradeDays, picks } = await universe(days, 1, 50);
       // the whole session (09:30-15:30), not just the bot's window, so the time-of-day table shows which hours work
@@ -200,7 +204,7 @@ function startBacktest({ getSettings, log }) {
           }
           done++;
           if (!mine()) return;
-          job.progress = `Testing day by day: ${done} of ${tradeDays.length} done`;
+          job.progress = `Testing day by day: ${done} of ${tradeDays.length} done`; job.tick = Date.now();
         }
       }
       await Promise.all([worker(), worker(), worker()]);
@@ -233,8 +237,8 @@ function startBacktest({ getSettings, log }) {
     if (req.method === 'POST') {
       const s = getSettings();
       if (!(s.alpacaKey && s.alpacaSecret)) { json(res, 400, { error: 'Add your Alpaca keys in Settings first.' }); return true; }
-      // a run that has gone 10 minutes is taken as stuck, and a new one replaces it
-      if (job.running && Date.now() - job.at < 10 * 60e3) { json(res, 409, { error: 'A backtest is already running.' }); return true; }
+      // a run that hasn't moved on for 10 minutes is taken as stuck (a year-long run is fine as long as days keep finishing)
+      if (job.running && Date.now() - (job.tick || job.at) < 10 * 60e3) { json(res, 409, { error: 'A backtest is already running.' }); return true; }
       let b = {}; try { b = JSON.parse(await readBody(req) || '{}'); } catch {}
       run(b);
     }
