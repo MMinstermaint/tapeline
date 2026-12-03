@@ -395,7 +395,60 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     return data;
   }
 
+  // --- "Why not?": check one stock against every rule, and replay today's candles to find each cross ---
+  async function explain(sym) {
+    const c = cfg(), s = engine.S.get(sym), out = { sym, now: [], crosses: [] };
+    const add = (rule, ok, detail) => out.now.push({ rule, ok, detail });
+    if (!s || !s.price || !s.prev) {
+      add('Tapeline is tracking it', false, `Tapeline isn't streaming ${sym}. It only tracks stocks from $${getSettings().minPrice} to $${getSettings().maxPrice} (Settings), and it needs a previous close.`);
+      return out;
+    }
+    const chg = (s.price / s.prev - 1) * 100, rv = engine.rvol(s);
+    if (c.universe === 'watchlist') add('On your watchlist', String(c.watchlist || '').toUpperCase().split(/[^A-Z.]+/).includes(sym), c.watchlist || 'Watchlist is empty');
+    else {
+      add('Price in range', s.price >= c.minPrice && s.price <= c.maxPrice, `$${s.price < 1 ? s.price.toFixed(4) : s.price.toFixed(2)} (bot range $${c.minPrice} to $${c.maxPrice})`);
+      if (c.universe !== 'active') add('Up enough today', chg >= c.minChg, `${chg.toFixed(1)}% now (needs ${c.minChg}%+)`);
+      const needRv = c.universe === 'active' ? 2 : c.minRv;
+      add('Relative volume', rv >= needRv, `${rv ? rv.toFixed(1) : '?'}x now (needs ${needRv}x+)`);
+      const list = candidates(c), rank = list.findIndex(x => x.sym === sym);
+      add('In the 30 stocks the bot watches', rank >= 0, rank >= 0 ? `#${rank + 1} by relative volume` : 'Not in the top 30 by relative volume right now');
+    }
+    if (c.maxFloat > 0) add('Float', s.float == null || s.float <= c.maxFloat * 1e6, s.float ? `${(s.float / 1e6).toFixed(1)}M (limit ${c.maxFloat}M)` : 'unknown (allowed)');
+    if (s.news && s.news.bad && Date.now() - s.news.t < 3 * 864e5) add('No offering news', false, s.news.text);
+    if (c.needNews) add('News in the last 24 hours', !!(s.news && Date.now() - s.news.t < 24 * 3600e3), s.news ? s.news.text : 'No headline');
+    if (s.halted) add('Not halted', false, 'Halted right now');
+    if (summary().symbols.has(sym)) add('Not already traded today', false, 'The bot already traded it today (one trade per stock a day)');
+    // replay today's candles
+    let raw = [];
+    try { raw = oneMinute(await getBars(sym), 1); } catch (e) { out.error = 'Could not load its candles: ' + e.message; return out; }
+    const strat = STRATEGIES[c.strategy] || STRATEGIES.emaVwap, today = etDay(Date.now());
+    let lastKey = '';
+    for (let i = 0; i < raw.length; i++) {
+      const t = raw[i].time * 1000, min = etParts(t).min;
+      if (etDay(t) !== today || min < 570 || min >= 960) continue;
+      const m = indicators(oneMinute(raw.slice(0, i + 1), c.candle));
+      const d = strat.check(m, { price: raw[i].close }, c.candle);
+      if (d.skip === 'no cross' || d.skip === 'not enough candles') continue;
+      const cur = m[m.length - 1], pctUp = (raw[i].close / s.prev - 1) * 100;
+      let reason = d.skip || 'Setup passed: the bot would have bought here if it was in its 30 stocks and under its daily limits', ok = !d.skip;
+      if (ok && (min < c.startET || min >= c.endET)) { ok = false; reason = 'Setup passed, but outside the bot\'s trading hours'; }
+      else if (ok && c.universe === 'movers' && pctUp < c.minChg) { ok = false; reason = `Setup passed, but it was only up ${pctUp.toFixed(1)}% then (needs ${c.minChg}%+)`; }
+      const key = String(cur.time); // one line per candle
+      if (key === lastKey) continue;
+      lastKey = key;
+      out.crosses.push({ t, ok, reason, price: raw[i].close, ema: cur.ema, vwap: cur.vwap, up: pctUp });
+    }
+    return out;
+  }
+
   async function handle(req, res, p, readBody, json) {
+    if (p === '/api/bot/why') {
+      if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
+      const sym = String(new URL(req.url, 'http://x').searchParams.get('sym') || '').toUpperCase().replace(/[^A-Z.]/g, '').slice(0, 8);
+      if (!sym) { json(res, 400, { error: 'Type a ticker' }); return true; }
+      try { json(res, 200, await explain(sym)); } catch (err) { json(res, 500, { error: err.message }); }
+      return true;
+    }
     if (p === '/api/bot/history') {
       if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
       if (!ready()) { json(res, 400, { error: why() }); return true; }
