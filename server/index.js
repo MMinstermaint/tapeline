@@ -13,6 +13,7 @@ const { startFloat } = require('./float');
 const { startUpdater } = require('./updater');
 const { startJournal } = require('./journal');
 const { startBot } = require('./bot');
+const { startBacktest } = require('./backtest');
 const VERSION = require('../package.json').version;
 /* global __UPDATE_REPO__ */
 const UPDATE_REPO = typeof __UPDATE_REPO__ !== 'undefined' ? __UPDATE_REPO__ : (process.env.UPDATE_REPO || '');
@@ -125,6 +126,8 @@ const journal = startJournal({ dataDir, getSettings: () => settings, log: m => {
 const bot = startBot({ engine, getSettings: () => settings, saveSettings: () => saveSettings(), getBars: sym => chartBars(sym),
   log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 
+const backtest = startBacktest({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
@@ -139,6 +142,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/update' || p === '/api/update/check') return json(res, 400, { error: 'The web version updates itself automatically.' });
   }
   if (await journal.handle(req, res, p, url)) return;
+  if (await backtest.handle(req, res, p, readBody, json)) return;
   if (await bot.handle(req, res, p, readBody, json)) return;
   if (p === '/journal') p = '/journal.html';
   if (p === '/bot') p = '/bot.html';
