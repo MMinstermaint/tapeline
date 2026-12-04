@@ -147,7 +147,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   const why = () => { const s = getSettings(); return !(s.alpacaKey && s.alpacaSecret) ? 'Add your Alpaca keys in Settings.' : !s.paper ? 'The bot only trades paper accounts. Tick "These are paper trading keys" in Settings.' : s.feed !== 'alpaca' ? 'Switch Settings to Alpaca live data (the bot ignores the demo feed).' : ''; };
 
   // today's bot orders (entries with their stop and target legs, plus bot exits), positions and account
-  function todayStart() { const d = new Date(); return new Date(d.getTime() - 20 * 3600e3).toISOString(); }
+  // midnight New York today, so "today" means the US trading day (it used to be the last 20 hours, which in the
+  // UK morning cut off the buys of the previous afternoon but kept their sells, showing them as pure profit)
+  function todayStart() { const now = Date.now(), d = new Date(now); return new Date(now - etParts(now).min * 60e3 - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds()).toISOString(); }
   async function refresh() {
     if (!ready()) return;
     calendar().catch(() => {});
