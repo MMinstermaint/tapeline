@@ -230,7 +230,7 @@ class Engine extends EventEmitter {
 
   row(s) {
     return { sym: s.sym, prev: s.prev, open: s.open, price: s.price, hod: s.hod, lod: s.lod, vol: s.vol, avg: s.avg,
-      float: s.float, rv: this.rvol(s), c5: s.c5, halted: s.halted, news: s.news };
+      float: s.float, rv: this.rvol(s), c5: s.c5, halted: s.halted, news: s.news, rclose: s.rclose };
   }
 
   // The rows sent to screens: biggest movers and highest relative volume
@@ -238,8 +238,10 @@ class Engine extends EventEmitter {
     const live = [...this.S.values()].filter(s => s.price && s.prev);
     const byChg = live.slice().sort((a, b) => b.price / b.prev - a.price / a.prev).slice(0, n);
     const byRv = live.filter(s => s.avg).sort((a, b) => b.vol / b.avg - a.vol / a.avg).slice(0, 60);
+    // after hours: the biggest moves since the 4pm close
+    const byAh = live.filter(s => s.rclose).sort((a, b) => b.price / b.rclose - a.price / a.rclose).slice(0, 60);
     const seen = new Set(), out = [];
-    for (const s of byChg.concat(byRv)) if (!seen.has(s.sym)) { seen.add(s.sym); out.push(this.row(s)); }
+    for (const s of byChg.concat(byRv, byAh)) if (!seen.has(s.sym)) { seen.add(s.sym); out.push(this.row(s)); }
     return out;
   }
 
