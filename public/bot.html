@@ -172,6 +172,29 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Time (NY)</th><th>Stock</th><th>Side</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Exit</th><th>Closed by</th><th class="n">Rel vol</th><th class="n">Result</th></tr></thead><tbody id="orbTrades"></tbody></table></div>
     </div>
   </section>
+  <section class="card" id="pmh">
+    <div class="perfHead"><h2>Strategy test: Pre-market high breakout (SMB "Opening Drive")</h2><span class="grow"></span>
+      <label style="font-size:12.5px;color:var(--mute)">Past <select id="pmhDays"><option value="60">60 days</option><option value="125">6 months</option><option value="250" selected>1 year</option></select></label>
+      <button class="primary" id="pmhRun" style="background:var(--sig);border-color:var(--sig)">Run backtest</button></div>
+    <p class="help">A separate strategy, for testing only: it never trades and doesn't touch the bot's settings above. From SMB Capital's video "The Only Opening Momentum Strategy I'd Trade". Gate: the stock opens above yesterday's close and yesterday's high. Buy when a 2 minute candle closes above the pre-market high on big volume (3x a normal 2 minutes). Filters: no big upper wick, a catalyst (news since yesterday's close, or opening above its 60 day high), no daily high within 4% overhead, and SPY above its 10 and 20 day averages. Stop just under the breakout candle. Sell if a 2 minute candle closes back below the pre-market high; sell half at +2R, then the rest on the first 2 minute close below the 9 EMA. Money figures assume $1,000 per trade.</p>
+    <p id="pmhStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
+    <div id="pmhOut" hidden>
+      <div class="tbl"><table><thead><tr><th>Test</th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Profit factor</th><th class="n">$ at $1,000/trade</th><th class="n">$1–$20 stocks</th><th class="n">$20+ stocks</th><th class="n">Worst drawdown</th></tr></thead><tbody id="pmhVar"></tbody></table></div>
+      <p id="pmhSum" style="margin:12px 0"></p>
+      <h2 style="font-size:14px">Breakdowns: <select id="pmhPick"><option value="main">Video rules</option><option value="bare">No filters</option></select></h2>
+      <div class="grid2">
+        <div><h2 style="font-size:14px">By price</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">$</th></tr></thead><tbody id="pmhPrice"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By time of breakout</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">$</th></tr></thead><tbody id="pmhTime"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By gap at the open</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">$</th></tr></thead><tbody id="pmhGap"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">News vs no news</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">$</th></tr></thead><tbody id="pmhNews"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By month</h2><div class="tbl"><table><thead><tr><th></th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">$</th></tr></thead><tbody id="pmhMonth"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">How trades ended</h2><div class="tbl"><table><tbody id="pmhHow"></tbody></table></div></div>
+      </div>
+      <h2 style="font-size:14px;margin-top:14px">Trades</h2>
+      <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Time (UK)</th><th>Stock</th><th class="n">Pre-mkt high</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Gap</th><th class="n">Volume</th><th>News</th><th>Closed by</th><th class="n">Held</th><th class="n">Result</th><th class="n">$</th></tr></thead><tbody id="pmhTrades"></tbody></table></div>
+      <p class="help" style="margin:10px 0 0">Estimates. Entry is the breakout candle's close plus 0.1%; if a minute touched the stop it counts as stopped first. The stocks are each day's 25 biggest gappers, picked only from what was known at the open. News comes from Alpaca's archive, which misses some small-cap headlines. Under ~30 trades can easily be luck.</p>
+    </div>
+  </section>
   <form class="card" id="setForm">
     <h2>Bot settings</h2>
     <p class="help">These are saved straight away when you press Save, even while the bot is running.</p>
@@ -352,6 +375,28 @@ function renderOrb(j){
 async function orbPoll(){try{const r=await fetch('/api/bot/orb',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderOrb(j);if(j.running)setTimeout(orbPoll,2000)}catch(e){}}
 $('orbRun').onclick=async()=>{try{const r=await fetch('/api/bot/orb',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('orbDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderOrb(j);setTimeout(orbPoll,1000)}catch(e){toast(e.message)}};
 orbPoll();
+/* ---------- pre-market high breakout backtest (separate strategy) ---------- */
+const USD=v=>v==null||!isFinite(v)?'–':(v<0?'-':'+')+'$'+Math.abs(Math.round(v)).toLocaleString('en-US');
+const pmhRows=list=>list.map(b=>`<tr><td>${esc(b.label)}</td><td class="n">${b.n}</td><td class="n">${PCT(b.win)}</td><td class="n ${cls(b.avgR)}">${R(b.avgR)}</td><td class="n ${cls(b.usd)}">${b.n?USD(b.usd):'–'}</td></tr>`).join('');
+let PMH=null;
+function renderPmhPick(){const r=PMH&&PMH.result;if(!r)return;const b=r[$('pmhPick').value];
+  $('pmhPrice').innerHTML=pmhRows(b.byPrice);$('pmhTime').innerHTML=pmhRows(b.byTime);$('pmhGap').innerHTML=pmhRows(b.byGap);$('pmhNews').innerHTML=pmhRows(b.byNews);$('pmhMonth').innerHTML=pmhRows(b.byMonth);
+  $('pmhHow').innerHTML=Object.entries(b.how).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<tr><td>${esc(k)}</td><td class="n">${n}</td></tr>`).join('');
+  const t=$('pmhPick').value==='main'?r.trades:r.bareTrades;
+  $('pmhTrades').innerHTML=t.length?t.map(x=>`<tr><td>${dayStr(x.day)}</td><td class="num">${new Date(x.t).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'})}</td><td><b>${esc(x.sym)}</b></td><td class="n">${px(x.pmh)}</td><td class="n">${px(x.entry)}</td><td class="n">${px(x.stop)} <small class="help">${x.stopPct.toFixed(1)}%</small></td><td class="n">${x.gap.toFixed(0)}%</td><td class="n">${x.volX.toFixed(0)}x</td><td>${x.news?'yes':''}</td><td>${esc(x.how)}</td><td class="n">${x.mins!=null?x.mins+'m':'–'}</td><td class="n ${cls(x.r)}">${R(x.r)}</td><td class="n ${cls(x.usd)}">${USD(x.usd)}</td></tr>`).join(''):'<tr><td colspan="13" style="color:var(--mute)">No trades</td></tr>';}
+function renderPmh(j){PMH=j;
+  $('pmhRun').disabled=j.running;
+  $('pmhStatus').textContent=j.running?('Running… '+(j.progress||'')):j.error?('Backtest failed: '+j.error):'';
+  const r=j.result;$('pmhOut').hidden=!r;if(!r)return;
+  $('pmhVar').innerHTML=r.variants.map(v=>`<tr style="${v.main?'font-weight:700':''}"><td>${esc(v.name)}</td><td class="n">${v.n}</td><td class="n">${PCT(v.win)}</td><td class="n ${cls(v.avgR)}">${R(v.avgR)}</td><td class="n">${v.pf!=null?v.pf.toFixed(2):'–'}</td><td class="n ${cls(v.usd)}">${USD(v.usd)}</td><td class="n ${cls(v.small.usd)}">${USD(v.small.usd)} <small class="help">${v.small.n}</small></td><td class="n ${cls(v.large.usd)}">${USD(v.large.usd)} <small class="help">${v.large.n}</small></td><td class="n neg">${USD(v.maxDD)}</td></tr>`).join('');
+  const m=r.variants.find(v=>v.main);
+  $('pmhSum').innerHTML=`${r.days} trading days (${esc(r.from)} to ${esc(r.to)}), ${r.stocks.toLocaleString('en-US')} stock-days checked. Video rules: <b>${m.n} trades, ${PCT(m.win)} won, ${USD(m.usd)} at $1,000 a trade</b> (average win ${USD(m.avgWinUsd)}, average loss ${USD(m.avgLossUsd)}).`;
+  renderPmhPick();
+}
+$('pmhPick').onchange=renderPmhPick;
+async function pmhPoll(){try{const r=await fetch('/api/strategies/pmh/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderPmh(j);if(j.running)setTimeout(pmhPoll,2000)}catch(e){}}
+$('pmhRun').onclick=async()=>{try{const r=await fetch('/api/strategies/pmh/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('pmhDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderPmh(j);setTimeout(pmhPoll,1000)}catch(e){toast(e.message)}};
+pmhPoll();
 /* ---------- why the bot bought ---------- */
 const vol=v=>v==null?'–':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'K':String(Math.round(v));
 function whyHtml(w){
