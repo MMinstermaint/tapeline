@@ -297,6 +297,8 @@ function startBacktest({ getSettings, log }) {
         }) : null,
         extByHour: opts.ext ? (() => { const t = results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10);
           return bucket(t, 'tmin', [240, 360, 480, 570, 600, 645, 720, 840, 960, 1080, 1200], (lo, hi) => `${String(Math.floor(lo / 60)).padStart(2, '0')}:${String(lo % 60).padStart(2, '0')}–${String(Math.floor(hi / 60)).padStart(2, '0')}:${String(hi % 60).padStart(2, '0')} NY`); })() : null,
+        // every top 10 trade in the 10:00-10:45 window on the current settings (for money-per-trade sums)
+        earlyTrades: opts.ext ? results.find(r => r.ext === 'early').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).map(x => ({ day: x.day, sym: x.sym, tmin: x.tmin, entry: x.entry, stop: x.stop, target: x.target, r: x.r, how: x.how, mins: x.mins })) : null,
         extTrades: opts.ext ? results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).sort((a, b) => b.t - a.t).slice(0, 150) : null,
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
         byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
