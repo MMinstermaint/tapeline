@@ -213,6 +213,31 @@ async function startAlpaca(engine, cfg, log = console.log, ctl = { stopped: fals
   }, 60000);
   newsFor = async sym => loadNews([sym], 3, Date.now() - 3 * 864e5);
 
+  // 3c. After hours: each stock's 4pm closing price, for the scanner's After hours tab. Live prints set it
+  // during the day; if Tapeline started after the close, look it up once from the last regular-hours candles.
+  const tried = new Set();
+  const etOffset = d => (new Date(d.toLocaleString('en-US', { timeZone: 'America/New_York' })) - new Date(d.toLocaleString('en-US', { timeZone: 'UTC' }))) / 60000;
+  const closeTimer = setInterval(async () => {
+    if (ctl.stopped) return clearInterval(closeTimer);
+    const now = new Date(), et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    const min = et.getHours() * 60 + et.getMinutes(), day = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    if (day !== today || min < 961 || min >= 1200 || et.getDay() === 0 || et.getDay() === 6) return;
+    const need = [...engine.S.values()].filter(s => s.price && s.prev && !s.rclose && !tried.has(s.sym)).map(s => s.sym);
+    if (!need.length) return;
+    const off = etOffset(now), start = new Date(Date.parse(day + 'T15:30:00Z') - off * 60e3).toISOString(), end = new Date(Date.parse(day + 'T16:00:00Z') - off * 60e3).toISOString();
+    for (const part of chunk(need, 200)) {
+      part.forEach(x => tried.add(x));
+      try {
+        let token = '', pages = 0;
+        do {
+          const j = await get(`${DATA}/v2/stocks/bars?symbols=${part.join(',')}&timeframe=1Min&start=${start}&end=${end}&limit=10000&feed=${feed}${token ? '&page_token=' + token : ''}`);
+          for (const [sym, bars] of Object.entries(j.bars || {})) { const s = engine.S.get(sym); if (s && !s.rclose && bars.length) s.rclose = bars[bars.length - 1].c; }
+          token = j.next_page_token;
+        } while (token && ++pages < 10);
+      } catch {}
+    }
+  }, 60000);
+
   log('All reference data loaded.');
   };
 

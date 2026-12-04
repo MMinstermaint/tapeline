@@ -381,6 +381,7 @@ const getRow=sym=>sym?(bySym[sym]||rowCache[sym]||null):null;
 /* ---------- derived values ---------- */
 const chg=s=>(s.price/s.prev-1)*100;
 const gapPct=s=>((s.open||s.price)/s.prev-1)*100;
+const ahPct=s=>s.rclose?(s.price/s.rclose-1)*100:0; // move since the 4pm close
 const rvol=s=>s.rv||0;
 const ch5=s=>s.c5||0;
 function pillars(s){return[
@@ -466,6 +467,8 @@ const COLS={
  price:['Price','n',s=>fmtP(s.price)],
  chg:['% chg','n',s=>`<span class="${chg(s)>=0?'up':'down'}">${pct(chg(s))}</span>`],
  gap:['Gap','n',s=>`<span class="${gapPct(s)>=0?'up':'down'}">${pct(gapPct(s))}</span>`],
+ ah:['After hours','n',s=>`<span class="${ahPct(s)>=0?'up':'down'}">${pct(ahPct(s))}</span>`],
+ rcl:['4pm close','n',s=>fmtP(s.rclose)],
  c5:['5m','n hide-s',s=>`<span class="${ch5(s)>=0?'up':'down'}">${pct(ch5(s))}</span>`],
  vol:['Volume','n hide-s',s=>fmtVol(s.vol)],
  rv:['Rel vol','n',s=>{const r=rvol(s);return{h:r.toFixed(1)+'x',c:r>=10?'heat3':r>=5?'heat2':r>=2?'heat1':''}}],
@@ -477,6 +480,7 @@ const TABS=[
  {id:'gap',name:'Gappers',cols:['sym','price','gap','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(s=>gapPct(s)>=4&&pass(s)).sort((a,b)=>gapPct(b)-gapPct(a)).map(s=>({s}))},
  {id:'top',name:'Top gainers',cols:['sym','price','chg','c5','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>chg(b)-chg(a)).slice(0,40).map(s=>({s}))},
  {id:'rv',name:'Relative volume',cols:['sym','price','chg','vol','rv','float','news','pil'],rows:()=>stocks.filter(pass).sort((a,b)=>rvol(b)-rvol(a)).slice(0,40).map(s=>({s}))},
+ {id:'ah',name:'After hours',cols:['sym','price','ah','rcl','chg','vol','float','news','pil'],rows:()=>stocks.filter(s=>s.rclose&&ahPct(s)>=1&&s.price>=F.pmin&&s.price<=F.pmax&&(s.float==null||s.float<=F.fl)&&(!F.news||s.news)).sort((a,b)=>ahPct(b)-ahPct(a)).slice(0,40).map(s=>({s}))},
  {id:'low',name:'Low float',cols:['sym','price','chg','c5','rv','float','news','pil'],rows:()=>stocks.filter(s=>s.float<20e6&&pass(s)).sort((a,b)=>chg(b)-chg(a)).map(s=>({s}))}];
 
 /* ---------- panels ---------- */
