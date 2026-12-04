@@ -170,7 +170,7 @@ function startBacktest({ getSettings, log }) {
           }
         }
         if (v.timeStopMins > 0 && stop < entry && tt - t >= v.timeStopMins * 60e3 && x.close < entry + 0.75 * R) { close(x.close, tt); how = 'time stop'; break; }
-        if (mm >= 950) { close(x.close, tt); how = (half ? 'half at target, then ' : '') + 'end of day'; break; }
+        if (mm >= (v.endET > 960 ? 1190 : 950)) { close(x.close, tt); how = (half ? 'half at target, then ' : '') + 'end of day'; break; }
       }
       if (held > 0) { const last = one.filter(x => etDay(x.time * 1000) === pick.day).pop(); close(last.close, last.time * 1000); how = (half ? 'half at target, then ' : '') + 'end of day'; }
       return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: stop0, target, r: pnl / R, how, price, chg, gap: pick.gap, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
@@ -197,7 +197,12 @@ function startBacktest({ getSettings, log }) {
     VARIANTS.push({ candle: 5, trail: 'off', stop: 'lod', hours: 'early', exit: 'rr' + rr, rr });
     VARIANTS.push({ candle: 5, trail: 'off', stop: 'lod', hours: 'early', exit: 'rr' + rr + 'noTime', rr, timeStopMins: 0 });
   }
-  const WINDOWS = { all: [570, 930], early: [600, 645] };
+  // whole-day test (asked for 2026-12-04): the current bot settings traded from 04:00 pre-market to 20:00 after hours
+  const EXT = [
+    { candle: 5, trail: 'off', stop: 'lod', hours: 'ext', ext: 'ext', rr: 3, timeStopMins: 0 },
+    { candle: 5, trail: 'off', stop: 'lod', hours: 'early', ext: 'early', rr: 3, timeStopMins: 0 },
+  ];
+  const WINDOWS = { all: [570, 930], early: [600, 645], ext: [240, 1200] };
   function stats(list) {
     const n = list.length, w = list.filter(t => t.r > 0), l = list.filter(t => t.r <= 0);
     const gw = w.reduce((a, t) => a + t.r, 0), gl = -l.reduce((a, t) => a + t.r, 0), tot = gw - gl;
@@ -214,7 +219,7 @@ function startBacktest({ getSettings, log }) {
       const { tradeDays, picks } = await universe(days, 1, 50);
       // the whole session (09:30-15:30), not just the bot's window, so the time-of-day table shows which hours work
       const base = { startET: 570, endET: 930, timeStopMins: c.timeStopMins ?? 15, minChg: 0 };
-      const results = VARIANTS.map(v => ({ ...v, trades: [] }));
+      const results = (opts.ext ? VARIANTS.concat(EXT) : VARIANTS).map(v => ({ ...v, trades: [] }));
       // Each day: download that day's 1 minute bars for its gappers (04:00 to 16:00 New York; premarket warms up
       // the 9 EMA), replay every test on them straight away, then let the bars go, so memory stays small.
       // Three days download at a time.
@@ -223,7 +228,7 @@ function startBacktest({ getSettings, log }) {
         while (next < tradeDays.length) {
           const day = tradeDays[next++], list = picks[day];
           if (list.length) {
-            const b = await bars(list.map(p => p.sym), '1Min', day + 'T08:00:00Z', day + 'T21:01:00Z');
+            const b = await bars(list.map(p => p.sym), '1Min', day + 'T08:00:00Z', opts.ext ? new Date(Date.parse(day + 'T00:00:00Z') + 25 * 3600e3 + 60e3).toISOString() : day + 'T21:01:00Z');
             const dayTrades = [], series = [];
             // gap rank among the day's $1-$20 gappers (known at the open)
             const gapRank = new Map(list.filter(p => { const o = p.prev * (1 + p.gap / 100); return o >= 1 && o <= 20; }).sort((a, b) => b.gap - a.gap).map((p, i) => [p.sym, i + 1]));
@@ -261,13 +266,13 @@ function startBacktest({ getSettings, log }) {
       for (const r of results) Object.assign(r, stats(r.trades));
       const data = { length: stocks };
       if (!mine()) return;
-      const main = results.filter(r => !r.test && !r.exit);
+      const main = results.filter(r => !r.test && !r.exit && !r.ext);
       const best = main.filter(r => r.n >= 10).sort((a, b) => b.totalR - a.totalR)[0] || main[0];
       const t = best.trades;
       job.result = {
         days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks: data.length, window: [base.startET, base.endET],
         variants: main.map(({ trades, ...r }) => r),
-        stopTests: results.filter(r => !r.exit && (r.test || (r.candle === 5 && r.trail === 'off'))).map(({ trades, ...r }) => r),
+        stopTests: results.filter(r => !r.exit && !r.ext && (r.test || (r.candle === 5 && r.trail === 'off'))).map(({ trades, ...r }) => r),
         best: { candle: best.candle, trail: best.trail },
         // top 5 gainers only, $1-$20, on the current settings (5 minute candles, fixed target, stop under the low of day)
         // exit tests: today's exits vs the new ones, for all stocks and the top gainers ($1-$20)
@@ -281,6 +286,18 @@ function startBacktest({ getSettings, log }) {
           return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['rv5', x => x.rv >= 5], ['live10rv5', x => x.liveRank <= 10 && x.rv >= 5], ['live5rv5', x => x.liveRank <= 5 && x.rv >= 5], ['live10', x => x.liveRank <= 10], ['gap10', x => x.gapRank <= 10], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
             .map(([pick, f]) => ({ hours, pick, ...stats(src.filter(f)) }));
         }),
+        // pre-market to after hours vs 10:00-10:45 only, current settings; split by the session each trade was bought in
+        extTests: opts.ext ? results.filter(r => r.ext).flatMap(r => {
+          const src = r.trades.filter(x => x.price >= 1 && x.price <= 20);
+          const ses = [['all', () => true], ['pre', x => x.tmin < 570], ['regular', x => x.tmin >= 570 && x.tmin < 960], ['post', x => x.tmin >= 960]];
+          return [['all', () => true], ['live10', x => x.liveRank <= 10]].flatMap(([pick, f]) => ses.map(([session, g]) => {
+            const t = src.filter(x => f(x) && g(x));
+            return { window: r.ext, pick, session, ...stats(t), avgMins: t.length ? t.reduce((a, x) => a + (x.mins || 0), 0) / t.length : null };
+          }));
+        }) : null,
+        extByHour: opts.ext ? (() => { const t = results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10);
+          return bucket(t, 'tmin', [240, 360, 480, 570, 600, 645, 720, 840, 960, 1080, 1200], (lo, hi) => `${String(Math.floor(lo / 60)).padStart(2, '0')}:${String(lo % 60).padStart(2, '0')}–${String(Math.floor(hi / 60)).padStart(2, '0')}:${String(hi % 60).padStart(2, '0')} NY`); })() : null,
+        extTrades: opts.ext ? results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).sort((a, b) => b.t - a.t).slice(0, 150) : null,
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
         byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
         byGap: bucket(t, 'gap', [4, 10, 20, 50, 10000], (lo, hi) => hi === 10000 ? `Gapped ${lo}%+` : `Gapped ${lo}–${hi}%`),
