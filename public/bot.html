@@ -197,7 +197,8 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
     <div class="row">
       <label>Start trading at (New York)<input type="time" id="startET" min="04:00" max="20:00"><small class="help" id="startUk"></small></label>
       <label>Stop new trades at (New York)<input type="time" id="endET" min="04:00" max="20:00"><small class="help" id="endUk"></small></label>
-      <label>Sell if nothing happens after (minutes)<input type="number" name="timeStopMins" min="0" step="1"></label>
+      <label>Sell if nothing happens after (minutes, 0 = off)<input type="number" name="timeStopMins" min="0" step="1"></label>
+      <label title="Where the fixed target goes, as a multiple of what the trade risks: 3 means 3:1 (risk $50 to make $150). 0 = the strategy's own target (one move above the cross). Only used when Take profit is a fixed target.">Target, times the risk (0 = default)<input type="number" name="targetR" min="0" step="0.5"></label>
       <label>Skip if the spread is over (%)<input type="number" name="maxSpread" min="0" step="0.1"></label>
     </div>
     <div class="row">
@@ -251,7 +252,7 @@ function render(j){
 }
 function fill(c){
   const f=$('setForm');
-  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers'])f.elements[k].value=c[k]??0;
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers','targetR'])f.elements[k].value=c[k]??0;
   f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);f.elements.stopAt.value=c.stopAt||'third';
   for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
   for(const r of f.querySelectorAll('[name=trail]'))r.checked=r.value===c.trail;
@@ -263,7 +264,7 @@ $('startBtn').onclick=()=>act('on');
 $('pauseBtn').onclick=()=>act('pause');
 $('stopBtn').onclick=()=>act('stop');
 $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
-  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers'])s[k]=f.elements[k].value;
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers','targetR'])s[k]=f.elements[k].value;
   s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.stopAt=f.elements.stopAt.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
