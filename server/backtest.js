@@ -189,7 +189,7 @@ function startBacktest({ getSettings, log }) {
         if (mm >= (v.endET > 960 ? 1190 : 950)) { close(x.close, tt); how = (half ? 'half at target, then ' : '') + 'end of day'; break; }
       }
       if (held > 0) { const last = one.filter(x => etDay(x.time * 1000) === pick.day).pop(); close(last.close, last.time * 1000); how = (half ? 'half at target, then ' : '') + 'end of day'; }
-      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: stop0, target, r: pnl / R, how, price, chg, gap: pick.gap, mfeR: (mfe - entry) / R, pct: R / entry, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
+      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: stop0, target, r: pnl / R, how, price, chg, gap: pick.gap, mfeR: (mfe - entry) / R, pct: R / entry, emaRise: d.why ? d.why.emaRise : null, vwapGap: (price / list[list.length - 1].vwap - 1) * 100, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
     }
     return [];
   }
@@ -323,7 +323,7 @@ function startBacktest({ getSettings, log }) {
           return { exit: r.ext === 'early' ? 'now (3:1)' : r.ext.slice(2), ...stats(t), dollars1000: t.reduce((a, x) => a + 1000 * x.r * x.pct, 0), how,
             avgMfeR: t.length ? t.reduce((a, x) => a + x.mfeR, 0) / t.length : null };
         }) : null,
-        earlyTrades: opts.ext ? results.find(r => r.ext === 'early').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).map(x => ({ day: x.day, sym: x.sym, tmin: x.tmin, entry: x.entry, stop: x.stop, target: x.target, r: x.r, how: x.how, mins: x.mins, mfeR: x.mfeR })) : null,
+        earlyTrades: opts.ext ? results.find(r => r.ext === 'early').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).map(x => ({ day: x.day, sym: x.sym, tmin: x.tmin, entry: x.entry, stop: x.stop, target: x.target, r: x.r, how: x.how, mins: x.mins, mfeR: x.mfeR, price: x.price, chg: x.chg, gap: x.gap, rv: x.rv, liveRank: x.liveRank, gapRank: x.gapRank, emaRise: x.emaRise, vwapGap: x.vwapGap })) : null,
         extTrades: opts.ext ? results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).sort((a, b) => b.t - a.t).slice(0, 150) : null,
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
         byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
