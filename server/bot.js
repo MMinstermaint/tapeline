@@ -443,6 +443,35 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       await call('DELETE', `${PAPER}/v2/orders/${o.id}`).then(() => note(`Cancelled an old unfilled order for ${o.symbol}`), () => {});
   }
 
+  // --- cross alerts for the scanner, whether or not the bot is on ---
+  // Every 20 seconds from 04:00 to 20:00 New York, on today's 10 biggest % gainers (100k+ shares traded), it looks at
+  // the 5 minute 9 EMA and VWAP: "about to cross" when the 9 EMA is rising and within 1% under VWAP, and "crossed"
+  // when it closes the gap. Each fires once per setup, so a stock that keeps hovering doesn't keep beeping.
+  const xstate = new Map(); // sym -> { soon: bool, crossedAt: ms }
+  async function crossWatch() {
+    const now = Date.now(), { min, weekend } = etParts(now);
+    if (weekend || min < 240 || min >= 1200) return;
+    const top = [...engine.S.values()].filter(s => s.price && s.prev && (s.vol || 0) >= 1e5 && !s.halted)
+      .sort((x, y) => y.price / y.prev - x.price / x.prev).slice(0, 10);
+    for (const s of top) {
+      let bars; try { bars = await getBars(s.sym); } catch { continue; }
+      const m = indicators(oneMinute(bars, 5));
+      if (m.length < 3) continue;
+      const cur = m[m.length - 1], prev = m[m.length - 2], x = xstate.get(s.sym) || { soon: false, crossedAt: 0 };
+      const below = cur.ema < cur.vwap, gap = (cur.vwap - cur.ema) / cur.vwap;
+      if (below && gap <= 0.01 && cur.ema > prev.ema && cur.close > cur.ema) {
+        if (!x.soon) { x.soon = true; engine.alert(s, 'xsoon', true, { ema: cur.ema, vwap: cur.vwap }); }
+      } else if (below && gap > 0.02) x.soon = false;
+      if (cur.ema > cur.vwap && prev.ema < prev.vwap && now - x.crossedAt > 30 * 60e3) {
+        x.crossedAt = now; x.soon = false; engine.alert(s, 'xcross', true, { ema: cur.ema, vwap: cur.vwap });
+      }
+      xstate.set(s.sym, x);
+    }
+    if (xstate.size > 500) xstate.clear();
+  }
+  let watching = false;
+  setInterval(() => { if (watching) return; watching = true; crossWatch().catch(() => {}).finally(() => { watching = false; }); }, 20e3);
+
   let scanning = false;
   setInterval(() => { if (scanning) return; scanning = true; scan().catch(e => note('Error: ' + e.message, 'err')).finally(() => { scanning = false; }); }, 2000);
   let guarding = false;
