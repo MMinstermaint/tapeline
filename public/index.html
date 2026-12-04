@@ -131,6 +131,8 @@ tr.flash{animation:fl 1.2s}
 .tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:4px;background:var(--panel2);font-weight:500}
 .tag.hod{background:var(--sig);color:#fff}
 .tag.run{background:var(--good);color:var(--up)}
+.tag.xsoon{background:var(--good);color:var(--sig)}
+.tag.xcross{background:var(--sig);color:#fff}
 .tag.halt{background:var(--down);color:#fff}
 .tag.res{background:var(--ink);color:var(--bg)}
 .tag.gap{background:var(--sel)}
@@ -384,19 +386,19 @@ window.addEventListener('storage',e=>{if(e.key==='tl-f'){const v=LS.get('tl-f',n
 /* ---------- alerts, sound, voice (only the main window makes sounds) ---------- */
 const alerts=[];const halts=[];
 let snd=false,voice=false,ac=null;
-const TONES={hod:[880,1320],run:[660,990],halt:[330,220],res:[523,784]};
+const TONES={hod:[880,1320],run:[660,990],halt:[330,220],res:[523,784],xsoon:[740,740],xcross:[740,988,1245]};
 function beep(type){if(!snd)return;try{ac=ac||new AudioContext();const t=ac.currentTime;(TONES[type]||[600]).forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;o.type='triangle';g.gain.setValueAtTime(.0001,t+i*.12);g.gain.exponentialRampToValueAtTime(.18,t+i*.12+.01);g.gain.exponentialRampToValueAtTime(.0001,t+i*.12+.11);o.connect(g).connect(ac.destination);o.start(t+i*.12);o.stop(t+i*.12+.12)})}catch(e){}}
 function say(txt){if(!voice)return;try{const u=new SpeechSynthesisUtterance(txt);u.rate=1.15;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
-const LABEL={hod:'New high',run:'Running up',halt:'Halted',res:'Resumed',gap:'Gapper'};
+const LABEL={hod:'New high',run:'Running up',halt:'Halted',res:'Resumed',gap:'Gapper',xsoon:'EMA about to cross VWAP',xcross:'EMA crossed VWAP'};
 function onAlert(a){
   a.t=new Date(a.t);a.fresh=true;
   alerts.unshift(a);if(alerts.length>500)alerts.pop();
   const s=bySym[a.sym];
   // quiet: raised while Tapeline was still catching up after starting, so it's listed but makes no sound
-  if(isMain&&!a.quiet&&((s&&pass(s))||a.type==='halt'||a.type==='res')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice)showToast(a)}
+  if(isMain&&!a.quiet&&((s&&pass(s))||a.type==='halt'||a.type==='res'||a.type==='xsoon'||a.type==='xcross')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice)showToast(a)}
 }
 /* ---------- alert pop-ups: so a sound always shows which stock it was ---------- */
-const TCOL={hod:'var(--sig)',run:'var(--up)',halt:'var(--down)',res:'var(--ink)'};
+const TCOL={hod:'var(--sig)',run:'var(--up)',halt:'var(--down)',res:'var(--ink)',xsoon:'var(--sig)',xcross:'var(--up)'};
 let titleT=null;const baseTitle=document.title;
 function showToast(a){
   const box=$('toasts'),lab=LABEL[a.type]+(a.type==='run'&&a.gain?' +'+a.gain.toFixed(1)+'% in 5m':'');

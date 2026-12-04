@@ -26,7 +26,8 @@ const DEFAULTS = {
   startET: 600, endET: 810,            // 10:00 to 13:30 New York (15:00 to 18:30 UK). Can run 4:00 (pre-market) to 20:00 (end of after-hours)
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 2, maxFloat: 0, needNews: false, maxSpread: 1.5,
   topGainers: 0,                       // only buy stocks that are one of the N biggest % gainers right now (0 = off)
-  timeStopMins: 15, candle: 5,          // candle size in minutes: 1 or 5
+  timeStopMins: 15, candle: 5,
+  targetR: 0,                          // fixed target as a multiple of the risk (3 = 3:1); 0 = the strategy's own target          // candle size in minutes: 1 or 5
   stopAt: 'third',                     // where the stop goes: 'third' (video: 1/3 of the move under the cross), 'half', 'lod' (just under the low of day)
   trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
 };
@@ -246,8 +247,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     const spread = (ask - bid) / ask * 100;
     if (spread > c.maxSpread) return note(`${sym} crossed but skipped: spread ${spread.toFixed(1)}% is too wide`, 'skip');
     const entry = rnd(Math.max(ask, d.entry) * 1.002, 1); // a touch over the ask so it fills straight away
-    const stop = rnd(Math.min(d.stop, entry - tick(entry)), -1), target = rnd(Math.max(d.target, entry + 2 * tick(entry)), 1);
-    const dist = entry - stop;
+    const stop = rnd(Math.min(d.stop, entry - tick(entry)), -1), dist = entry - stop;
+    // target: the strategy's own (one unit above the cross), or a reward:risk multiple of the distance to the stop
+    const target = rnd(Math.max(c.targetR > 0 ? entry + c.targetR * dist : d.target, entry + 2 * tick(entry)), 1);
     if (!(dist > 0) || dist / entry > 0.08) return note(`${sym} crossed but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
     const qty = Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
     if (qty < 1) return note(`${sym} crossed but skipped: risk too small for one share`, 'skip');
@@ -442,6 +444,35 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     for (const o of st.orders) if (o.client_order_id.startsWith(TAG) && +o.filled_qty === 0 && ['new', 'accepted', 'pending_new'].includes(o.status) && Date.now() - Date.parse(o.created_at) > 60e3)
       await call('DELETE', `${PAPER}/v2/orders/${o.id}`).then(() => note(`Cancelled an old unfilled order for ${o.symbol}`), () => {});
   }
+
+  // --- cross alerts for the scanner, whether or not the bot is on ---
+  // Every 20 seconds from 04:00 to 20:00 New York, on today's 10 biggest % gainers (100k+ shares traded), it looks at
+  // the 5 minute 9 EMA and VWAP: "about to cross" when the 9 EMA is rising and within 1% under VWAP, and "crossed"
+  // when it closes the gap. Each fires once per setup, so a stock that keeps hovering doesn't keep beeping.
+  const xstate = new Map(); // sym -> { soon: bool, crossedAt: ms }
+  async function crossWatch() {
+    const now = Date.now(), { min, weekend } = etParts(now);
+    if (weekend || min < 240 || min >= 1200) return;
+    const top = [...engine.S.values()].filter(s => s.price && s.prev && (s.vol || 0) >= 1e5 && !s.halted)
+      .sort((x, y) => y.price / y.prev - x.price / x.prev).slice(0, 10);
+    for (const s of top) {
+      let bars; try { bars = await getBars(s.sym); } catch { continue; }
+      const m = indicators(oneMinute(bars, 5));
+      if (m.length < 3) continue;
+      const cur = m[m.length - 1], prev = m[m.length - 2], x = xstate.get(s.sym) || { soon: false, crossedAt: 0 };
+      const below = cur.ema < cur.vwap, gap = (cur.vwap - cur.ema) / cur.vwap;
+      if (below && gap <= 0.01 && cur.ema > prev.ema && cur.close > cur.ema) {
+        if (!x.soon) { x.soon = true; engine.alert(s, 'xsoon', true, { ema: cur.ema, vwap: cur.vwap }); }
+      } else if (below && gap > 0.02) x.soon = false;
+      if (cur.ema > cur.vwap && prev.ema < prev.vwap && now - x.crossedAt > 30 * 60e3) {
+        x.crossedAt = now; x.soon = false; engine.alert(s, 'xcross', true, { ema: cur.ema, vwap: cur.vwap });
+      }
+      xstate.set(s.sym, x);
+    }
+    if (xstate.size > 500) xstate.clear();
+  }
+  let watching = false;
+  setInterval(() => { if (watching) return; watching = true; crossWatch().catch(() => {}).finally(() => { watching = false; }); }, 20e3);
 
   let scanning = false;
   setInterval(() => { if (scanning) return; scanning = true; scan().catch(e => note('Error: ' + e.message, 'err')).finally(() => { scanning = false; }); }, 2000);
