@@ -134,11 +134,12 @@ function startBacktest({ getSettings, log }) {
       if (!(dist > 0) || dist / entry > 0.08) continue;
       // one trade per stock per day, like the live bot
       const R = dist, target = v.rr ? entry + v.rr * R : d.target;
-      let stop = stop0, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null, hi = entry;
+      let stop = stop0, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null, hi = entry, mfe = entry;
       const close = (px, tt) => { pnl += held * (px - entry); held = 0; exitT = tt; };
       for (let j = i + 1; j < one.length; j++) {
         const x = one[j], tt = x.time * 1000, mm = etMin(tt);
         if (etDay(tt) !== pick.day) break;
+        mfe = Math.max(mfe, x.high);
         if (x.low <= stop) {
           close(Math.min(stop, x.open) * (1 - SLIP), tt);
           how = (half ? 'half at target, then ' : '') + (stop >= entry ? (reached ? 'trailing stop' : 'breakeven stop') : 'stop'); break;
@@ -157,6 +158,21 @@ function startBacktest({ getSettings, log }) {
             else { const k = P.idx.get(Math.floor(x.time / P.sec) * P.sec), e = k > 0 ? P.full[k - 1].ema : null; if (e && e * 0.995 > stop && e * 0.995 < x.close) stop = e * 0.995; }
           }
         }
+        else if (v.trail === 'be1') {
+          // breakeven once up 1R, fixed target
+          if (x.high >= entry + R && stop < entry) stop = entry;
+          if (x.high >= target) { close(Math.max(target, x.open), tt); how = 'target'; break; }
+        }
+        else if (v.trail === 'tr1' || v.trail === 'tr2') {
+          // no target: once up 1R (or 2R), the stop trails 1R under the highest price since the buy
+          hi = Math.max(hi, x.high);
+          if (hi >= entry + (v.trail === 'tr1' ? 1 : 2) * R) { reached = true; if (hi - R > stop) stop = hi - R; }
+        }
+        else if (v.trail === 'half2') {
+          // sell half at 2R and move the stop to breakeven, then trail the rest 1R under the high
+          if (!half && x.high >= entry + 2 * R) { pnl += 0.5 * (Math.max(entry + 2 * R, x.open) - entry); held = 0.5; half = true; reached = true; if (stop < entry) stop = entry; }
+          if (half) { hi = Math.max(hi, x.high); if (hi - R > stop) stop = hi - R; }
+        }
         else if (v.trail === 'off') { if (x.high >= target) { close(Math.max(target, x.open), tt); how = 'target'; break; } }
         else {
           if (x.high >= entry + R && stop < entry) stop = entry;
@@ -173,7 +189,7 @@ function startBacktest({ getSettings, log }) {
         if (mm >= (v.endET > 960 ? 1190 : 950)) { close(x.close, tt); how = (half ? 'half at target, then ' : '') + 'end of day'; break; }
       }
       if (held > 0) { const last = one.filter(x => etDay(x.time * 1000) === pick.day).pop(); close(last.close, last.time * 1000); how = (half ? 'half at target, then ' : '') + 'end of day'; }
-      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: stop0, target, r: pnl / R, how, price, chg, gap: pick.gap, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
+      return [{ day: pick.day, sym: pick.sym, t, tmin: min, entry, stop: stop0, target, r: pnl / R, how, price, chg, gap: pick.gap, mfeR: (mfe - entry) / R, pct: R / entry, mins: exitT ? Math.round((exitT - t) / 60e3) : null }];
     }
     return [];
   }
@@ -201,6 +217,9 @@ function startBacktest({ getSettings, log }) {
   const EXT = [
     { candle: 5, trail: 'off', stop: 'lod', hours: 'ext', ext: 'ext', rr: 3, timeStopMins: 0 },
     { candle: 5, trail: 'off', stop: 'lod', hours: 'early', ext: 'early', rr: 3, timeStopMins: 0 },
+    // exit tests on the bot's window (asked for 2026-12-04): bigger targets, breakeven, trailing stops, half off at 2R
+    ...[['rr4', 'off', 4], ['rr5', 'off', 5], ['be1', 'be1', 3], ['tr1', 'tr1', 0], ['tr2', 'tr2', 0], ['half2', 'half2', 0]]
+      .map(([name, trail, rr]) => ({ candle: 5, trail, stop: 'lod', hours: 'early', ext: 'x-' + name, rr: rr || undefined, timeStopMins: 0 })),
   ];
   const WINDOWS = { all: [570, 930], early: [600, 645], ext: [240, 1200] };
   function stats(list) {
@@ -298,7 +317,13 @@ function startBacktest({ getSettings, log }) {
         extByHour: opts.ext ? (() => { const t = results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10);
           return bucket(t, 'tmin', [240, 360, 480, 570, 600, 645, 720, 840, 960, 1080, 1200], (lo, hi) => `${String(Math.floor(lo / 60)).padStart(2, '0')}:${String(lo % 60).padStart(2, '0')}–${String(Math.floor(hi / 60)).padStart(2, '0')}:${String(hi % 60).padStart(2, '0')} NY`); })() : null,
         // every top 10 trade in the 10:00-10:45 window on the current settings (for money-per-trade sums)
-        earlyTrades: opts.ext ? results.find(r => r.ext === 'early').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).map(x => ({ day: x.day, sym: x.sym, tmin: x.tmin, entry: x.entry, stop: x.stop, target: x.target, r: x.r, how: x.how, mins: x.mins })) : null,
+        earlyExits: opts.ext ? results.filter(r => r.ext === 'early' || String(r.ext).startsWith('x-')).map(r => {
+          const t = r.trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10), how = {};
+          t.forEach(x => { how[x.how] = (how[x.how] || 0) + 1; });
+          return { exit: r.ext === 'early' ? 'now (3:1)' : r.ext.slice(2), ...stats(t), dollars1000: t.reduce((a, x) => a + 1000 * x.r * x.pct, 0), how,
+            avgMfeR: t.length ? t.reduce((a, x) => a + x.mfeR, 0) / t.length : null };
+        }) : null,
+        earlyTrades: opts.ext ? results.find(r => r.ext === 'early').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).map(x => ({ day: x.day, sym: x.sym, tmin: x.tmin, entry: x.entry, stop: x.stop, target: x.target, r: x.r, how: x.how, mins: x.mins, mfeR: x.mfeR })) : null,
         extTrades: opts.ext ? results.find(r => r.ext === 'ext').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).sort((a, b) => b.t - a.t).slice(0, 150) : null,
         byPrice: bucket(t, 'price', [1, 3, 5, 10, 20, 50.01], (lo, hi) => `$${lo}–$${Math.floor(hi)}`),
         byChg: bucket(t, 'chg', [-100, 0, 5, 10, 20, 50, 1000], (lo, hi) => lo === -100 ? 'Down on the day' : hi === 1000 ? `Up ${lo}%+` : `Up ${lo}–${hi}%`),
