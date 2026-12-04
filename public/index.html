@@ -226,6 +226,12 @@ body.phone h1{font-size:19px}
 .cbox{position:relative;flex:1;min-height:140px}
 .cmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);z-index:6;background:var(--panel);text-align:center;padding:20px}
 .cmsg[hidden]{display:none}
+.rpbar{display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:5px 8px;font-size:12.5px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--down) 8%,var(--panel));flex:none}
+.rpbar[hidden]{display:none}
+.rpbar button,.rpbar select,.rpbar input{min-height:28px;font-size:13px}
+.rpTag{font-weight:700;color:var(--down);letter-spacing:.04em}
+.rpNow{font:13px "Roboto Mono",monospace;color:var(--ink)}
+.rpLive{color:var(--up);font-weight:600}
 .chint{font-size:11.5px;color:var(--mute);padding:2px 8px 4px;flex:none}
 .cdown{position:absolute;right:0;z-index:4;pointer-events:none;font:600 11px/16px "Roboto Mono",monospace;color:#fff;text-align:center;border-radius:0 0 3px 3px}
 .cdown[hidden]{display:none}
@@ -340,6 +346,7 @@ let bc=null;try{bc=new BroadcastChannel('tapeline')}catch(e){}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ukOff=(new Date(new Date().toLocaleString('en-US',{timeZone:'Europe/London'}))-new Date(new Date().toLocaleString('en-US',{timeZone:'UTC'})))/1000;
+const ukClock=sec=>new Date(sec*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'});
 const fmtVol=v=>v==null?'–':v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+'M':v>=1e3?(v/1e3).toFixed(0)+'K':String(Math.round(v));
 const fmtP=p=>p==null?'–':p<1?p.toFixed(4):p.toFixed(2);
 const pct=x=>(x>=0?'+':'')+x.toFixed(1)+'%';
@@ -604,7 +611,7 @@ class ChartView{
 <label><input type="checkbox" value="e200"><i style="background:#b04fd8"></i>200 EMA</label>
 <label><input type="checkbox" value="vol"><i style="background:var(--mute)"></i>Volume</label>
 <label><input type="checkbox" value="macd"><i style="background:linear-gradient(90deg,#3d7eff 50%,#ff7a2f 50%)"></i>MACD panel</label>
-</div></span><button class="autoBtn" title="Auto: the price scale keeps fitting the candles on screen while you scroll or zoom, and new candles stay in view. Click again to turn it off.">Auto</button></div><div class="cbox"><div class="cmsg"></div></div><div class="chint">Alt + click to measure. Esc or a normal click clears it.</div>`);
+</div></span><button class="rpBtn" title="Replay: play the chart back candle by candle from any time, or from one of the bot's trades. Live goes back to live data.">Replay</button><button class="autoBtn" title="Auto: the price scale keeps fitting the candles on screen while you scroll or zoom, and new candles stay in view. Click again to turn it off.">Auto</button></div><div class="rpbar" hidden><span class="rpTag">REPLAY</span><select class="rpDay" title="Day"></select><input class="rpTime" type="time" title="Start from this time (UK)"><select class="rpTrade" title="Jump to one of the bot's trades on this stock"><option value="">Bot trades…</option></select><button class="rpPlay" title="Play / pause">▶ Play</button><button class="rpStep" title="Forward one minute">+1 min</button><select class="rpSpeed" title="Speed"><option value="1000">1 min a second</option><option value="400">2.5 min a second</option><option value="150">7 min a second</option><option value="60000">Real time</option></select><span class="rpNow"></span><button class="rpLive" title="Back to live data">● Live</button></div><div class="cbox"><div class="cmsg"></div></div><div class="chint">Alt + click to measure. Esc or a normal click clears it.</div>`);
     this.q=s=>this.el.querySelector(s);this.box=this.q('.cbox');this.msgEl=this.q('.cmsg');
     this.chart=null;this.key='';this.view='';this.lastD=null;this.hover=null;this.mStart=this.mEnd=null;this.mLive=false;this.mDown=null;
     const inp=this.q('.symIn');
@@ -617,6 +624,15 @@ class ChartView{
     document.addEventListener('click',this.docClick=e=>{if(!this.el.contains(e.target)||!e.target.closest('.menuWrap'))menu.hidden=true});
     menu.querySelectorAll('input').forEach(c=>c.onchange=()=>{this.ind[c.value]=c.checked;LS.set('tl-ind',this.ind);this.applyInd();this.persist()});
     this.q('.autoBtn').onclick=()=>{this.auto=!this.auto;this.applyAuto();if(this.auto)this.fit();this.persist()};
+    this.rp=null;this.rpTrades=null;
+    this.q('.rpBtn').onclick=()=>this.rp?this.goLive():this.startReplay();
+    this.q('.rpLive').onclick=()=>this.goLive();
+    this.q('.rpPlay').onclick=()=>this.rpToggle();
+    this.q('.rpStep').onclick=()=>{this.rpPause();this.rpStep()};
+    this.q('.rpSpeed').onchange=()=>{if(this.rp&&this.rp.timer){this.rpPause();this.rpToggle()}};
+    this.q('.rpDay').onchange=()=>this.rpSeek(this.q('.rpDay').value,this.q('.rpTime').value||null);
+    this.q('.rpTime').onchange=()=>this.rpSeek(this.q('.rpDay').value,this.q('.rpTime').value);
+    this.q('.rpTrade').onchange=()=>{const t=(this.rpTrades||[])[+this.q('.rpTrade').value];if(t)this.rpSeekSec(Math.floor(t.in/1000)-30*60)};
     this.hookMeasure();
   }
   init(p,api){this.api=api;this.pin=p.sym||null;this.tf=TF(p.tf==null?60:p.tf).k;this.auto=p.auto!==false;this.ind=Object.assign({},DEF_IND,p.ind||{});this.syncCtl();this.update()}
@@ -697,7 +713,7 @@ class ChartView{
   }
   // time left until the current candle closes, shown under the live price on the price axis
   tickCd(){
-    const el=this.cdEl,d=this.lastD;if(!el||!d||!d.c.length){if(el)el.hidden=true;return}
+    const el=this.cdEl,d=this.lastD;if(!el||!d||!d.c.length||this.rp){if(el)el.hidden=true;return}
     const T=TF(this.tf),last=d.c[d.c.length-1],now=simT/1000;let end;
     if(T.s<86400){end=last.time-ukOff+T.s;if(end<=now)end+=Math.ceil((now-end+1)/T.s)*T.s}
     else{const m=etMid(now),close=960*60;
@@ -716,7 +732,59 @@ class ChartView{
     this.cS.priceScale().applyOptions({autoScale:true});if(this.mL)this.mL.priceScale().applyOptions({autoScale:true});
     const n=this.lastD.c.length,T=TF(this.tf);this.chart.timeScale().setVisibleLogicalRange({from:n-(T.s>=86400?130:T.s>=300?70:90),to:n+3});
   }
+  // replay: hide every bar from the replay time on, draw, then put them back (live data keeps arriving underneath)
   update(){
+    const sym=this.sym();
+    if(this.rp&&sym!==this.rp.sym)this.goLive(true);
+    if(!this.rp)return this._upd();
+    const cut=this.rp.t,b=chartBars[sym],h=secHist[sym];
+    if(b)chartBars[sym]=b.filter(x=>x.time<cut);if(h)secHist[sym]=h.filter(x=>x.time<cut);
+    this.key='';
+    try{this._upd()}finally{if(b)chartBars[sym]=b;if(h)secHist[sym]=h}
+    this.q('.rpNow').textContent=ukClock(cut);
+  }
+  rpDays(){const days=[];for(const b of chartBars[this.sym()]||[]){const d=etMid(b.time);if(days[days.length-1]!==d)days.push(d)}return [...new Set(days)]}
+  async startReplay(){
+    const sym=this.sym();if(!sym||!(chartBars[sym]||[]).length)return;
+    if(TF(this.tf).h){this.tf='300';this.syncCtl()}   // replay works on 10s, 1m and 5m candles
+    const days=this.rpDays();
+    this.q('.rpDay').innerHTML=days.map(d=>`<option value="${d}">${new Date((d+etOff+43200)*1000).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'})}</option>`).join('');
+    const last=days[days.length-1];this.q('.rpDay').value=last;
+    this.q('.rpbar').hidden=false;this.q('.rpBtn').setAttribute('aria-pressed',true);
+    this.rp={sym,t:(chartBars[sym].find(b=>b.time>=last)||{time:last}).time+60,timer:null};
+    this.view='';this.update();
+    this.loadTrades();
+  }
+  async loadTrades(){
+    try{const j=await fetch('/api/bot/history',{headers:{'X-Tapeline':'1'}}).then(r=>r.ok?r.json():{trades:[]});
+      const sym=this.sym();this.rpTrades=(j.trades||[]).filter(t=>t.sym===sym&&t.in).sort((a,b)=>b.in-a.in);
+      this.q('.rpTrade').innerHTML='<option value="">'+(this.rpTrades.length?'Bot trades…':'No bot trades on '+esc(sym))+'</option>'+this.rpTrades.map((t,i)=>`<option value="${i}">${new Date(t.in).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'})} · bought ${fmtP(t.entry)}${t.pnl!=null?' · '+(t.pnl>=0?'+$':'-$')+Math.abs(t.pnl).toFixed(0):''}</option>`).join('');
+      this.markers();}catch(_){}
+  }
+  // buy and sell arrows for the bot's trades; in replay only the ones that have happened by the replay time
+  markers(){
+    if(!this.chart||!window.LightweightCharts||!LightweightCharts.createSeriesMarkers)return;
+    if(!this.mk)this.mk=LightweightCharts.createSeriesMarkers(this.cS,[]);
+    const T=TF(this.tf),cut=this.rp?this.rp.t:Infinity,at=ms=>Math.floor(ms/1000/T.s)*T.s+ukOff,list=[];
+    for(const t of this.rpTrades||[]){if(t.sym!==this.sym())continue;
+      if(t.in/1000<cut)list.push({time:at(t.in),position:'belowBar',color:cssCol('--up'),shape:'arrowUp',text:'Buy '+fmtP(t.entry)});
+      if(t.out&&t.out/1000<cut)list.push({time:at(t.out),position:'aboveBar',color:cssCol('--down'),shape:'arrowDown',text:'Sell '+fmtP(t.exit)+(t.pnl!=null?' '+(t.pnl>=0?'+$':'-$')+Math.abs(t.pnl).toFixed(0):'')})}
+    list.sort((a,b)=>a.time-b.time);this.mk.setMarkers(list);
+  }
+  rpSeek(day,hhmm){
+    day=+day;let t=(chartBars[this.sym()]||[]).find(b=>b.time>=day);t=t?t.time+60:day;
+    if(hhmm){const [h,m]=hhmm.split(':').map(Number),d=new Date((day+etOff+43200)*1000),ds=d.toISOString().slice(0,10),guess=Date.parse(ds+'T'+hhmm+':00Z')/1000;
+      // the time box is UK time: find the instant on that New York day whose UK clock reads hh:mm
+      for(const off of [0,-3600,3600]){const x=guess+off;if(ukClock(x)===String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')){t=x;break}}}
+    this.rpSeekSec(t);
+  }
+  rpSeekSec(t){if(!this.rp)return;this.rpPause();this.rp.t=t;const d=etMid(t);if([...this.q('.rpDay').options].some(o=>+o.value===d))this.q('.rpDay').value=d;this.view='';this.update();this.fitTo(t)}
+  fitTo(t){if(!this.chart||!this.lastD)return;const n=this.lastD.c.length;this.chart.timeScale().setVisibleLogicalRange({from:n-60,to:n+25})}
+  rpStep(){if(!this.rp)return;this.rp.t+=60;const all=chartBars[this.sym()]||[];if(all.length&&this.rp.t>all[all.length-1].time+60){this.rpPause();this.q('.rpNow').textContent='End of data · press Live'}this.update()}
+  rpToggle(){if(!this.rp)return;if(this.rp.timer)return this.rpPause();const ms=+this.q('.rpSpeed').value||1000;this.rp.timer=setInterval(()=>this.rpStep(),ms);this.q('.rpPlay').textContent='❚❚ Pause'}
+  rpPause(){if(this.rp&&this.rp.timer){clearInterval(this.rp.timer);this.rp.timer=null}this.q('.rpPlay').textContent='▶ Play'}
+  goLive(quiet){this.rpPause();this.rp=null;this.q('.rpbar').hidden=true;this.q('.rpBtn').setAttribute('aria-pressed',false);this.key='';this.view='';if(!quiet)this.update();this.markers()}
+  _upd(){
     const sym=this.sym();this.syncCtl();
     if(!sym){this.msg('Click a stock in the scanner, or type a symbol above.');return}
     const T=TF(this.tf);
@@ -725,7 +793,7 @@ class ChartView{
       if(!histBars[hk].bars.length&&!(chartBars[sym]||[]).length){this.msg('No '+T.l+' candles for '+sym+'.');return}
     }else{
       if(!chartBars[sym]){this.msg('Loading '+sym+'...');return}
-      if(!chartBars[sym].length){this.msg('No candles for '+sym+' yet today.');return}
+      if(!chartBars[sym].length){this.msg(this.rp?'No candles for '+sym+' before this replay time. Press Play or pick a later time.':'No candles for '+sym+' yet today.');return}
     }
     this.msg('');
     if(!this.chart&&!this.initChart())return;
@@ -738,9 +806,9 @@ class ChartView{
       this.preS.setData(d.pre);this.postS.setData(d.post);this.cS.setData(d.c);this.vS.setData(d.vol);this.vwS.setData(d.vw);this.e9S.setData(d.e9);this.e20S.setData(d.e20);this.e200S.setData(d.e200);
       if(this.mH){this.mH.setData(d.mh);this.mL.setData(d.ml);this.mSg.setData(d.ms)}
       if(this.hodL)this.cS.removePriceLine(this.hodL);if(this.prevL)this.cS.removePriceLine(this.prevL);this.hodL=this.prevL=null;
-      if(s){this.hodL=this.cS.createPriceLine({price:s.hod,color:cssCol('--sig'),lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'HOD'});
+      if(s&&!this.rp){this.hodL=this.cS.createPriceLine({price:s.hod,color:cssCol('--sig'),lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'HOD'});
         this.prevL=this.cS.createPriceLine({price:s.prev,color:cssCol('--mute'),lineWidth:1,lineStyle:1,axisLabelVisible:true,title:'Prev close'})}
-      if(this.view!==key){this.fit();this.view=key}
+      if(this.view!==key){if(this.rp)this.fitTo(this.rp.t);else this.fit();this.view=key}
       this.key=key;
     }else if(d.c.length){
       const i=d.c.length-1;if(d.pre[i]){this.preS.update(d.pre[i]);this.postS.update(d.post[i])}this.cS.update(d.c[i]);this.vS.update(d.vol[i]);this.vwS.update(d.vw[i]);this.e9S.update(d.e9[i]);this.e20S.update(d.e20[i]);this.e200S.update(d.e200[i]);
@@ -750,6 +818,7 @@ class ChartView{
     }
     this.keepAuto();
     this.showLegend();
+    if(this.mk||this.rpTrades)this.markers();
   }
   /* measure tool: Alt + click, then move or drag */
   mPoint(e){const r=this.box.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;const lg=this.chart.timeScale().coordinateToLogical(x),pr=this.cS.coordinateToPrice(y);return lg==null||pr==null?null:{lg,pr}}
