@@ -133,7 +133,7 @@ function startBacktest({ getSettings, log }) {
       if (!(dist > 0) || dist / entry > 0.08) continue;
       // one trade per stock per day, like the live bot
       const R = dist, target = d.target;
-      let stop = stop0, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null;
+      let stop = stop0, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null, hi = entry;
       const close = (px, tt) => { pnl += held * (px - entry); held = 0; exitT = tt; };
       for (let j = i + 1; j < one.length; j++) {
         const x = one[j], tt = x.time * 1000, mm = etMin(tt);
@@ -142,7 +142,15 @@ function startBacktest({ getSettings, log }) {
           close(Math.min(stop, x.open) * (1 - SLIP), tt);
           how = (half ? 'half at target, then ' : '') + (stop >= entry ? (reached ? 'trailing stop' : 'breakeven stop') : 'stop'); break;
         }
-        if (v.trail === 'off') { if (x.high >= target) { close(Math.max(target, x.open), tt); how = 'target'; break; } }
+        if (v.trail === 'p5ema' || v.trail === 'p5pct') {
+          // no fixed target: once the trade is up 5%, the stop starts trailing (under the 9 EMA, or 5% under the high)
+          if (!reached && x.high >= entry * 1.05) { reached = true; if (stop < entry) stop = entry; }
+          if (reached) {
+            if (v.trail === 'p5pct') { hi = Math.max(hi, x.high); if (hi * 0.95 > stop) stop = hi * 0.95; }
+            else { const k = P.idx.get(Math.floor(x.time / P.sec) * P.sec), e = k > 0 ? P.full[k - 1].ema : null; if (e && e * 0.995 > stop && e * 0.995 < x.close) stop = e * 0.995; }
+          }
+        }
+        else if (v.trail === 'off') { if (x.high >= target) { close(Math.max(target, x.open), tt); how = 'target'; break; } }
         else {
           if (x.high >= entry + R && stop < entry) stop = entry;
           if (x.high >= target && !reached) {
@@ -168,6 +176,12 @@ function startBacktest({ getSettings, log }) {
   for (const candle of [5, 1]) for (const trail of ['half', 'trail', 'off']) VARIANTS.push({ candle, trail, stop: 'third', hours: 'all' });
   // stop and time tests, on 5 minute candles with a fixed target: where the stop goes, and only trading 10:00-10:45 New York
   for (const stop of ['third', 'half', 'lod']) for (const hours of ['all', 'early']) if (stop !== 'third' || hours !== 'all') VARIANTS.push({ candle: 5, trail: 'off', stop, hours, test: true });
+  // exit tests, on the current settings (5 minute candles, stop under the low of day, 10:00-10:45 New York):
+  // no 15 minute time stop, and trailing once a trade is up 5% instead of a fixed target
+  VARIANTS.push({ candle: 5, trail: 'off', stop: 'lod', hours: 'early', exit: 'noTime', timeStopMins: 0 });
+  VARIANTS.push({ candle: 5, trail: 'p5ema', stop: 'lod', hours: 'early', exit: 'p5ema', timeStopMins: 0 });
+  VARIANTS.push({ candle: 5, trail: 'p5pct', stop: 'lod', hours: 'early', exit: 'p5pct', timeStopMins: 0 });
+  VARIANTS.push({ candle: 5, trail: 'p5ema', stop: 'lod', hours: 'early', exit: 'p5emaTime' });
   const WINDOWS = { all: [570, 930], early: [600, 645] };
   function stats(list) {
     const n = list.length, w = list.filter(t => t.r > 0), l = list.filter(t => t.r <= 0);
@@ -204,7 +218,7 @@ function startBacktest({ getSettings, log }) {
               const own = one.filter(x => etDay(x.time * 1000) === day);
               let cum = 0; series.push({ sym: p.sym, prev: p.prev, avgVol: p.avgVol, ts: own.map(x => x.time), c: own.map(x => x.close), cv: own.map(x => (cum += x.volume)) });
               const pick = { ...p, day }, prep = { 1: prepare(one, 1), 5: prepare(one, 5) };
-              for (const r of results) { const x = replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1] }, prep[r.candle]); r.trades.push(...x); dayTrades.push(...x); }
+              for (const r of results) { const x = replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1], ...(r.timeStopMins != null ? { timeStopMins: r.timeStopMins } : {}) }, prep[r.candle]); r.trades.push(...x); dayTrades.push(...x); }
               await new Promise(r => setImmediate(r));
             }
             // live rank: at the moment of the buy, where the stock stood among the day's gappers priced $1-$20 by % up
@@ -232,15 +246,21 @@ function startBacktest({ getSettings, log }) {
       for (const r of results) Object.assign(r, stats(r.trades));
       const data = { length: stocks };
       if (!mine()) return;
-      const main = results.filter(r => !r.test);
+      const main = results.filter(r => !r.test && !r.exit);
       const best = main.filter(r => r.n >= 10).sort((a, b) => b.totalR - a.totalR)[0] || main[0];
       const t = best.trades;
       job.result = {
         days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks: data.length, window: [base.startET, base.endET],
         variants: main.map(({ trades, ...r }) => r),
-        stopTests: results.filter(r => r.test || (r.candle === 5 && r.trail === 'off')).map(({ trades, ...r }) => r),
+        stopTests: results.filter(r => !r.exit && (r.test || (r.candle === 5 && r.trail === 'off'))).map(({ trades, ...r }) => r),
         best: { candle: best.candle, trail: best.trail },
         // top 5 gainers only, $1-$20, on the current settings (5 minute candles, fixed target, stop under the low of day)
+        // exit tests: today's exits vs the new ones, for all stocks and the top gainers ($1-$20)
+        exitTests: [['now', results.find(r => r.test && r.stop === 'lod' && r.hours === 'early')], ...results.filter(r => r.exit).map(r => [r.exit, r])].flatMap(([exit, r]) => {
+          const src = r.trades.filter(x => x.price >= 1 && x.price <= 20);
+          return [['all', () => true], ['live10', x => x.liveRank <= 10], ['live5', x => x.liveRank <= 5]]
+            .map(([pick, f]) => { const t = src.filter(f); return { exit, pick, ...stats(t), avgMins: t.length ? t.reduce((a, x) => a + (x.mins || 0), 0) / t.length : null, best: t.length ? Math.max(...t.map(x => x.r)) : null }; });
+        }),
         topTests: ['early', 'all'].flatMap(hours => {
           const src = results.find(r => r.test && r.stop === 'lod' && r.hours === hours).trades.filter(x => x.price >= 1 && x.price <= 20);
           return [['all', () => true], ['gap5', x => x.gapRank <= 5], ['rv5', x => x.rv >= 5], ['live10rv5', x => x.liveRank <= 10 && x.rv >= 5], ['live5rv5', x => x.liveRank <= 5 && x.rv >= 5], ['live10', x => x.liveRank <= 10], ['gap10', x => x.gapRank <= 10], ['live5', x => x.liveRank <= 5], ['live3', x => x.liveRank <= 3], ['live1', x => x.liveRank === 1]]
