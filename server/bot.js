@@ -455,12 +455,15 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     if (weekend || min < 240 || min >= 1200) return;
     const top = [...engine.S.values()].filter(s => s.price && s.prev && (s.vol || 0) >= 1e5 && !s.halted)
       .sort((x, y) => y.price / y.prev - x.price / x.prev).slice(0, 10);
+    const rows = [];
     for (const s of top) {
       let bars; try { bars = await getBars(s.sym); } catch { continue; }
       const m = indicators(oneMinute(bars, 5));
       if (m.length < 3) continue;
       const cur = m[m.length - 1], prev = m[m.length - 2], x = xstate.get(s.sym) || { soon: false, crossedAt: 0 };
       const below = cur.ema < cur.vwap, gap = (cur.vwap - cur.ema) / cur.vwap;
+      rows.push({ sym: s.sym, price: s.price, chg: (s.price / s.prev - 1) * 100, vol: s.vol || 0, ema: cur.ema, vwap: cur.vwap, gap: gap * 100,
+        rising: cur.ema > prev.ema, crossedAt: 0, x });
       if (below && gap <= 0.01 && cur.ema > prev.ema && cur.close > cur.ema) {
         if (!x.soon) { x.soon = true; engine.alert(s, 'xsoon', true, { ema: cur.ema, vwap: cur.vwap }); }
       } else if (below && gap > 0.02) x.soon = false;
@@ -470,6 +473,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       xstate.set(s.sym, x);
     }
     if (xstate.size > 500) xstate.clear();
+    // the live "9 EMA vs VWAP" list for the scanner's EMA → VWAP panel
+    engine.xwatch = { at: now, rows: rows.map(({ x, ...r }) => ({ ...r, crossedAt: x.crossedAt, soon: x.soon })) };
+    engine.emit('xwatch', engine.xwatch);
   }
   let watching = false;
   setInterval(() => { if (watching) return; watching = true; crossWatch().catch(() => {}).finally(() => { watching = false; }); }, 20e3);

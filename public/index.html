@@ -213,6 +213,19 @@ body.phone h1{font-size:19px}
 #toasts .toast:hover{opacity:1;transform:none}
 .toast{pointer-events:auto;width:100%;box-sizing:border-box;display:grid;grid-template-columns:auto auto 1fr auto;gap:0 10px;align-items:center;padding:6px 10px;border-radius:9px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--tc,var(--sig));box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;animation:tin .18s ease-out}
 .toast:hover{background:var(--panel2)}
+.toast.big{border-left-width:8px;padding:9px 12px;box-shadow:0 0 0 2px var(--tc),0 10px 28px rgba(0,0,0,.45);animation:tin .18s ease-out,tpulse 1.2s ease-in-out 3}
+@keyframes tpulse{50%{box-shadow:0 0 0 5px var(--tc),0 10px 28px rgba(0,0,0,.45)}}
+.xw{display:flex;flex-direction:column}.xw .scroll{flex:1;min-height:0}
+.xwhead{padding:6px 10px;font-size:12.5px;color:var(--mute);border-bottom:1px solid var(--line)}.xwhead b{color:var(--ink)}
+.xw.hot .xwhead{color:var(--sig)}
+tr.xw-soon td{background:color-mix(in srgb,var(--sig) 16%,transparent)}
+tr.xw-soon .sym{animation:xwblink 1.4s ease-in-out infinite}
+tr.xw-cross td{background:color-mix(in srgb,var(--up) 14%,transparent)}
+@keyframes xwblink{50%{opacity:.45}}
+.xwbar{display:inline-block;width:70px;height:7px;border-radius:4px;background:var(--line);vertical-align:middle;margin-right:7px;overflow:hidden}
+.xwbar i{display:block;height:100%;background:var(--sig);border-radius:4px}
+.xwgap{font:12px "Roboto Mono",monospace}.xwgap.up{color:var(--up)}
+.xwmute{color:var(--mute);font-size:12.5px}
 .toast .ts{font:700 16px "Roboto Mono",monospace}
 .toast .tk{font-weight:700;font-size:13.5px}
 .toast .tm{font-size:12px;color:var(--mute);font-family:"Roboto Mono",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
@@ -278,6 +291,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <button data-add="details">Stock details<small>Pillars, stats and headline</small></button>
     <button data-add="news">News<small>Latest headlines on movers</small></button>
     <button data-add="halts">Halts<small>Trading halts and resumes</small></button>
+    <button data-add="xwatch">EMA → VWAP<small>Top gainers whose 9 EMA is about to cross VWAP</small></button>
     <hr>
     <button id="reopenBtn" hidden>Reopen pop-out windows</button>
     <button id="resetBtn">Reset layout<small>Back to the standard screen</small></button>
@@ -402,7 +416,7 @@ function onAlert(a){
   alerts.unshift(a);if(alerts.length>500)alerts.pop();
   const s=bySym[a.sym];
   // quiet: raised while Tapeline was still catching up after starting, so it's listed but makes no sound
-  if(isMain&&!a.quiet&&((s&&pass(s))||a.type==='halt'||a.type==='res'||a.type==='xsoon'||a.type==='xcross')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice)showToast(a)}
+  if(isMain&&!a.quiet&&((s&&pass(s))||a.type==='halt'||a.type==='res'||a.type==='xsoon'||a.type==='xcross')){beep(a.type);say(a.sym.split('').join(' ')+', '+LABEL[a.type].toLowerCase());if(snd||voice||a.type==='xsoon'||a.type==='xcross')showToast(a)}
 }
 /* ---------- alert pop-ups: so a sound always shows which stock it was ---------- */
 const TCOL={hod:'var(--sig)',run:'var(--up)',halt:'var(--down)',res:'var(--ink)',xsoon:'var(--sig)',xcross:'var(--up)'};
@@ -414,7 +428,8 @@ function showToast(a){
   t.title='Click to open '+a.sym+' in your red linked panels';
   t.onclick=e=>{if(!e.target.closest('.tx2'))select(a.sym,'red');t.remove()};
   box.prepend(t);while(box.children.length>4)box.lastChild.remove();
-  setTimeout(()=>t.remove(),8000);
+  if(a.type==='xsoon'||a.type==='xcross')t.classList.add('big');
+  setTimeout(()=>t.remove(),a.type==='xsoon'||a.type==='xcross'?30000:8000);
   // the browser tab title shows it too, for when Tapeline is behind other windows
   document.title=`● ${a.sym} ${lab} | Tapeline`;clearTimeout(titleT);titleT=setTimeout(()=>document.title=baseTitle,15000);
   // and a desktop notification when Tapeline isn't the window in front
@@ -537,6 +552,32 @@ class HaltsView{
   update(){
     this.el.querySelector('tbody').innerHTML=halts.length?halts.map(h=>`<tr data-s="${esc(h.sym)}" class="${h.sym===cur(this)?'sel':''}"><td class="l num">${timeStr(h.t)}</td><td class="l"><span class="sym">${esc(h.sym)}</span></td><td class="l"><span class="tag ${h.kind==='Halted'?'halt':'res'}">${h.kind}${h.code?' '+h.code:''}</span></td><td class="n">${fmtP(h.price)}</td></tr>`).join(''):'<tr><td class="l" colspan="4" style="color:var(--mute)">No halts yet today</td></tr>';
     if(this.api){const n=halts.filter(h=>h.kind==='Halted').length;this.api.setTitle(n?`Halts (${n})`:'Halts')}
+  }
+}
+
+/* ---------- EMA → VWAP watch: today's top 10 gainers, how close the 5 min 9 EMA is to crossing up through VWAP ---------- */
+let xwatch=null;
+class XwatchView{
+  constructor(){this.kind='xwatch';this.el=el('pv xw','<div class="xwhead"></div><div class="scroll"><table><thead><tr><th class="l">Symbol</th><th>Price</th><th>% up</th><th class="l" title="5 minute chart: how far the 9 EMA is below (or above) VWAP">9 EMA to VWAP</th><th class="l">Status</th></tr></thead><tbody></tbody></table></div>')}
+  init(p,api){this.api=api;this.update()}
+  update(){
+    const now=simT||Date.now(),R=(xwatch&&xwatch.rows)||[];
+    const st=r=>r.crossedAt&&now-r.crossedAt<15*60e3?'cross':r.ema<r.vwap&&r.gap<=1&&r.rising?'soon':r.ema<r.vwap?'below':'above';
+    const ord={soon:0,cross:1,below:2,above:3};
+    const rows=R.map(r=>({...r,st:st(r)})).sort((a,b)=>ord[a.st]-ord[b.st]||(a.st==='above'?b.chg-a.chg:a.gap-b.gap));
+    const n=rows.filter(r=>r.st==='soon').length,c=rows.filter(r=>r.st==='cross').length;
+    const bar=r=>{ // how far below VWAP the EMA is: full bar = touching, empty = 3% or more away
+      if(r.ema>=r.vwap)return`<span class="xwgap up">${(-r.gap).toFixed(2)}% above</span>`;
+      const f=Math.max(0,Math.min(1,1-r.gap/3));
+      return`<span class="xwbar"><i style="width:${(f*100).toFixed(0)}%"></i></span><span class="xwgap">${r.gap.toFixed(2)}% below${r.rising?' ↗':''}</span>`};
+    const tag=r=>r.st==='soon'?'<span class="tag xsoon">Approaching</span>':r.st==='cross'?`<span class="tag xcross">Crossed ${timeStr(new Date(r.crossedAt))}</span>`:r.st==='below'?'<span class="xwmute">Below VWAP</span>':'<span class="xwmute">Above VWAP</span>';
+    this.el.querySelector('.xwhead').innerHTML=!xwatch?'Waiting for the first check. It runs every 20 seconds from 9am to 1am UK time on weekdays.'
+      :n||c?`<b>${n}</b> approaching · <b>${c}</b> crossed in the last 15 min · updated ${timeStr(new Date(xwatch.at))}`
+      :`Nothing close to a cross right now · updated ${timeStr(new Date(xwatch.at))}`;
+    this.el.querySelector('tbody').innerHTML=rows.length?rows.map(r=>`<tr data-s="${esc(r.sym)}" class="xw-${r.st}${r.sym===cur(this)?' sel':''}"><td class="l"><span class="sym">${esc(r.sym)}</span></td><td class="n">${fmtP(r.price)}</td><td class="n" style="color:var(--up)">${pct(r.chg)}</td><td class="l">${bar(r)}</td><td class="l">${tag(r)}</td></tr>`).join('')
+      :'<tr><td class="l" colspan="5" style="color:var(--mute)">No top gainers to watch yet</td></tr>';
+    if(this.api)this.api.setTitle(n?`EMA → VWAP (${n})`:'EMA → VWAP');
+    if(this.tabFlash!==n>0){this.tabFlash=n>0;this.el.classList.toggle('hot',n>0)}
   }
 }
 
@@ -880,7 +921,7 @@ function openPalette(id,anchor){
 document.addEventListener('click',e=>{if(!e.target.closest('#pal')&&!e.target.closest('.ldot'))$('pal').hidden=true});
 
 /* ---------- the dockable workspace ---------- */
-const KINDS={scanner:[ScannerView,'Scanner'],chart:[ChartView,'Chart'],details:[DetailsView,'Stock details'],news:[NewsView,'News'],halts:[HaltsView,'Halts']};
+const KINDS={scanner:[ScannerView,'Scanner'],chart:[ChartView,'Chart'],details:[DetailsView,'Stock details'],news:[NewsView,'News'],halts:[HaltsView,'Halts'],xwatch:[XwatchView,'EMA → VWAP']};
 const DV=window['dockview-core'];
 const ICON_POP='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.8" y="4.2" width="10" height="10" rx="1.5"/><path d="M6 1.8h8.2V10M14 1.8 7.5 8.3"/></svg>';
 const ICON_BACK='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.8" y="1.8" width="12.4" height="12.4" rx="1.5"/><path d="M11 5 5.5 10.5M5.5 6v4.5H10"/></svg>';
@@ -900,13 +941,15 @@ function defaultLayout(){
   const ch=dock.addPanel({id:uid('chart'),component:'chart',title:'Chart',params:{color:'red',tf:60},position:{referencePanel:sc.id,direction:'right'}});
   const de=dock.addPanel({id:uid('details'),component:'details',title:'Stock details',position:{referencePanel:ch.id,direction:'below'}});
   const nw=dock.addPanel({id:uid('news'),component:'news',title:'News',position:{referencePanel:sc.id,direction:'below'}});
-  dock.addPanel({id:uid('halts'),component:'halts',title:'Halts',position:{referencePanel:nw.id,direction:'right'}});
+  dock.addPanel({id:uid('halts'),component:'halts',title:'Halts',position:{referencePanel:nw.id,direction:'within'}});
+  try{nw.api.setActive()}catch(e){}
+  dock.addPanel({id:uid('xwatch'),component:'xwatch',title:'EMA → VWAP',position:{referencePanel:nw.id,direction:'right'}});
   try{
     const Wd=$('dock').clientWidth,H=$('dock').clientHeight;
     sc.group.api.setSize({width:Math.round(Wd*.55)});
     sc.group.api.setSize({height:Math.round(H*.68)});
     ch.group.api.setSize({height:Math.round(H*.7)});
-    nw.group.api.setSize({width:Math.round(Wd*.55*.62)});
+    nw.group.api.setSize({width:Math.round(Wd*.55*.45)});
   }catch(e){}
   saveLayout();
 }
@@ -947,6 +990,11 @@ function startDock(){
   if(saved){try{dock.fromJSON(saved);ok=dock.panels.length>0}catch(e){console.warn('layout',e)}}
   if(!ok&&seed){dock.clear();seed.forEach(p=>dock.addPanel({id:uid(p.component),component:p.component,title:p.title||KINDS[p.component][1],params:p.params||{}}));LS.del('tl-seed-'+W);ok=dock.panels.length>0;saveLayout()}
   if(!ok&&isMain)defaultLayout();
+  if(ok&&isMain&&!LS.get('tl-xw-added',false)&&!dock.panels.some(p=>p.api.component==='xwatch')){
+    const ref=dock.panels.find(p=>p.api.component==='halts')||dock.panels.find(p=>p.api.component==='news');
+    try{dock.addPanel({id:uid('xwatch'),component:'xwatch',title:'EMA → VWAP',position:ref?{referencePanel:ref.id,direction:'right'}:{direction:'right'}})}catch(e){}
+  }
+  LS.set('tl-xw-added',true);
   dock.onDidLayoutChange(saveLayout);
   dock.onDidRemovePanel(()=>{if(!isMain&&dock.panels.length===0){forgetWin(W);LS.del(LKEY);window.close()}});
 }
@@ -1062,12 +1110,13 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/stream');
   ws.onopen=()=>{retry=0;$('dot').style.background='';syncSubs(true)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.status!=null){$('feedName').title=m.status;const bad=/^Could not/.test(m.status),busy=/^Connecting/.test(m.feed||'');$('banner').hidden=!(bad||busy);$('banner').style.background=bad?'color-mix(in srgb,var(--down) 15%,transparent)':'var(--panel2)';if(bad||busy)$('banner').textContent=(busy&&!bad?'Connecting to Alpaca: ':'')+m.status}
-    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});renderAll()}
+    if(m.type==='hello'){if(m.cloud){$('logoutBtn').hidden=false;$('sCheck').hidden=true}if(appVersion&&m.version!==appVersion){location.reload();return}appVersion=m.version;$('ver').textContent='v'+m.version;showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});halts.length=0;m.halts.forEach(h=>{h.t=new Date(h.t);halts.push(h)});xwatch=m.xwatch||xwatch;renderAll()}
     else if(m.type==='tick'){showUpdate(m.update);$('feedName').textContent=m.feed;$('demoBar').hidden=!/^Demo/.test(m.feed);simT=m.now;setRows(m.rows);
       if(m.chartRows)Object.assign(rowCache,m.chartRows);
       if(m.bars)for(const sym in m.bars)mergeBars(sym,m.bars[sym]);
       if(!paused)renderAll()}
     else if(m.type==='alert')onAlert(m.a)
+    else if(m.type==='xwatch'){xwatch=m.x;views.forEach(v=>{if(v.kind==='xwatch')try{v.update()}catch(e){}})}
     else if(m.type==='alerts'){alerts.length=0;m.alerts.forEach(a=>{a.t=new Date(a.t);alerts.push(a)});renderAll()}
     else if(m.type==='halt'){m.h.t=new Date(m.h.t);halts.unshift(m.h);if(halts.length>100)halts.pop()}
     else if(m.type==='reset'){location.reload()}
@@ -1134,10 +1183,10 @@ function startPhone(){
   document.body.classList.add('phone');
   const box=$('dock');box.classList.add('phone');
   const panes={};
-  for(const [k,params] of [['scanner',{tab:LS.get('tl-ptab','top')}],['chart',{color:'red',tf:60}],['details',{}],['news',{}],['halts',{}]]){
+  for(const [k,params] of [['scanner',{tab:LS.get('tl-ptab','top')}],['chart',{color:'red',tf:60}],['details',{}],['news',{}],['halts',{}],['xwatch',{}]]){
     const v=new KINDS[k][0]();v.color='red';views.set('ph-'+k,v);box.appendChild(v.el);v.init(params,null);panes[k]=v;
   }
-  const nav=el('pnav',[['scanner','Scanner'],['chart','Chart'],['details','Details'],['news','News'],['halts','Halts']].map(([k,n])=>`<button data-pane="${k}">${n}</button>`).join(''));
+  const nav=el('pnav',[['scanner','Scanner'],['chart','Chart'],['details','Details'],['news','News'],['halts','Halts'],['xwatch','EMA→VWAP']].map(([k,n])=>`<button data-pane="${k}">${n}</button>`).join(''));
   box.after(nav);
   showPane=k=>{if(!panes[k])k='scanner';for(const [n,v] of Object.entries(panes))v.el.hidden=n!==k;nav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pane===k));panes[k].update();LS.set('tl-pane',k)};
   nav.onclick=e=>{const b=e.target.closest('[data-pane]');if(b)showPane(b.dataset.pane)};
