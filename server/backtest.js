@@ -128,8 +128,9 @@ function startBacktest({ getSettings, log }) {
       const d = strat.check(list, { price }, v.candle);
       if (d.skip) continue;
       // where the stop goes: the video's third of a unit under the cross, half a unit, or just under the low of day
-      const stop0 = v.stop === 'lod' && d.why && d.why.low ? d.why.low * 0.998 : v.stop === 'half' ? d.entry - d.unit / 2 : d.stop;
-      const entry = price * (1 + SLIP), dist = entry - stop0;
+      const entry = price * (1 + SLIP);
+      const stop0 = v.stop === 'pct5' ? entry * 0.95 : v.stop === 'lod' && d.why && d.why.low ? d.why.low * 0.998 : v.stop === 'half' ? d.entry - d.unit / 2 : d.stop;
+      const dist = entry - stop0;
       if (!(dist > 0) || dist / entry > 0.08) continue;
       // one trade per stock per day, like the live bot
       const R = dist, target = v.rr ? entry + v.rr * R : d.target;
@@ -142,7 +143,13 @@ function startBacktest({ getSettings, log }) {
           close(Math.min(stop, x.open) * (1 - SLIP), tt);
           how = (half ? 'half at target, then ' : '') + (stop >= entry ? (reached ? 'trailing stop' : 'breakeven stop') : 'stop'); break;
         }
-        if (v.trail === 'p5ema' || v.trail === 'p5pct') {
+        if (v.trail === 'j5') {
+          // Joshua's rule: at +5% the stop goes to breakeven; at +10% sell half, then trail the rest 5% under the high
+          if (x.high >= entry * 1.05 && stop < entry) stop = entry;
+          if (!half && x.high >= entry * 1.10) { pnl += 0.5 * (Math.max(entry * 1.10, x.open) - entry); held = 0.5; half = true; reached = true; }
+          if (half) { hi = Math.max(hi, x.high); if (hi * 0.95 > stop) stop = hi * 0.95; }
+        }
+        else if (v.trail === 'p5ema' || v.trail === 'p5pct') {
           // no fixed target: once the trade is up 5%, the stop starts trailing (under the 9 EMA, or 5% under the high)
           if (!reached && x.high >= entry * 1.05) { reached = true; if (stop < entry) stop = entry; }
           if (reached) {
@@ -182,6 +189,9 @@ function startBacktest({ getSettings, log }) {
   VARIANTS.push({ candle: 5, trail: 'p5ema', stop: 'lod', hours: 'early', exit: 'p5ema', timeStopMins: 0 });
   VARIANTS.push({ candle: 5, trail: 'p5pct', stop: 'lod', hours: 'early', exit: 'p5pct', timeStopMins: 0 });
   VARIANTS.push({ candle: 5, trail: 'p5ema', stop: 'lod', hours: 'early', exit: 'p5emaTime' });
+  // 5% stop, breakeven at +5%, half off at +10%, trail the rest 5% under the high (and the same exits with the low of day stop)
+  VARIANTS.push({ candle: 5, trail: 'j5', stop: 'pct5', hours: 'early', exit: 'j5', timeStopMins: 0 });
+  VARIANTS.push({ candle: 5, trail: 'j5', stop: 'lod', hours: 'early', exit: 'j5lod', timeStopMins: 0 });
   // reward:risk targets: the target is 2x or 3x the distance to the stop
   for (const rr of [2, 3]) {
     VARIANTS.push({ candle: 5, trail: 'off', stop: 'lod', hours: 'early', exit: 'rr' + rr, rr });
