@@ -220,6 +220,8 @@ function startBacktest({ getSettings, log }) {
     // exit tests on the bot's window (asked for 2026-12-04): bigger targets, breakeven, trailing stops, half off at 2R
     ...[['rr4', 'off', 4], ['rr5', 'off', 5], ['be1', 'be1', 3], ['tr1', 'tr1', 0], ['tr2', 'tr2', 0], ['half2', 'half2', 0]]
       .map(([name, trail, rr]) => ({ candle: 5, trail, stop: 'lod', hours: 'early', ext: 'x-' + name, rr: rr || undefined, timeStopMins: 0 })),
+    // the same settings on 1 minute candles
+    { candle: 1, trail: 'off', stop: 'lod', hours: 'early', ext: 'x-1min', rr: 3, timeStopMins: 0 },
   ];
   const WINDOWS = { all: [570, 930], early: [600, 645], ext: [240, 1200] };
   function stats(list) {
@@ -320,7 +322,9 @@ function startBacktest({ getSettings, log }) {
         earlyExits: opts.ext ? results.filter(r => r.ext === 'early' || String(r.ext).startsWith('x-')).map(r => {
           const t = r.trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10), how = {};
           t.forEach(x => { how[x.how] = (how[x.how] || 0) + 1; });
+          const t5 = t.filter(x => x.liveRank <= 5);
           return { exit: r.ext === 'early' ? 'now (3:1)' : r.ext.slice(2), ...stats(t), dollars1000: t.reduce((a, x) => a + 1000 * x.r * x.pct, 0), how,
+            top5: { ...stats(t5), dollars1000: t5.reduce((a, x) => a + 1000 * x.r * x.pct, 0) },
             avgMfeR: t.length ? t.reduce((a, x) => a + x.mfeR, 0) / t.length : null };
         }) : null,
         earlyTrades: opts.ext ? results.find(r => r.ext === 'early').trades.filter(x => x.price >= 1 && x.price <= 20 && x.liveRank <= 10).map(x => ({ day: x.day, sym: x.sym, tmin: x.tmin, entry: x.entry, stop: x.stop, target: x.target, r: x.r, how: x.how, mins: x.mins, mfeR: x.mfeR, price: x.price, chg: x.chg, gap: x.gap, rv: x.rv, liveRank: x.liveRank, gapRank: x.gapRank, emaRise: x.emaRise, vwapGap: x.vwapGap })) : null,
