@@ -132,7 +132,7 @@ function startBacktest({ getSettings, log }) {
       const entry = price * (1 + SLIP), dist = entry - stop0;
       if (!(dist > 0) || dist / entry > 0.08) continue;
       // one trade per stock per day, like the live bot
-      const R = dist, target = d.target;
+      const R = dist, target = v.rr ? entry + v.rr * R : d.target;
       let stop = stop0, held = 1, pnl = 0, how = '', reached = false, half = false, exitT = null, hi = entry;
       const close = (px, tt) => { pnl += held * (px - entry); held = 0; exitT = tt; };
       for (let j = i + 1; j < one.length; j++) {
@@ -182,6 +182,11 @@ function startBacktest({ getSettings, log }) {
   VARIANTS.push({ candle: 5, trail: 'p5ema', stop: 'lod', hours: 'early', exit: 'p5ema', timeStopMins: 0 });
   VARIANTS.push({ candle: 5, trail: 'p5pct', stop: 'lod', hours: 'early', exit: 'p5pct', timeStopMins: 0 });
   VARIANTS.push({ candle: 5, trail: 'p5ema', stop: 'lod', hours: 'early', exit: 'p5emaTime' });
+  // reward:risk targets: the target is 2x or 3x the distance to the stop
+  for (const rr of [2, 3]) {
+    VARIANTS.push({ candle: 5, trail: 'off', stop: 'lod', hours: 'early', exit: 'rr' + rr, rr });
+    VARIANTS.push({ candle: 5, trail: 'off', stop: 'lod', hours: 'early', exit: 'rr' + rr + 'noTime', rr, timeStopMins: 0 });
+  }
   const WINDOWS = { all: [570, 930], early: [600, 645] };
   function stats(list) {
     const n = list.length, w = list.filter(t => t.r > 0), l = list.filter(t => t.r <= 0);
@@ -218,7 +223,7 @@ function startBacktest({ getSettings, log }) {
               const own = one.filter(x => etDay(x.time * 1000) === day);
               let cum = 0; series.push({ sym: p.sym, prev: p.prev, avgVol: p.avgVol, ts: own.map(x => x.time), c: own.map(x => x.close), cv: own.map(x => (cum += x.volume)) });
               const pick = { ...p, day }, prep = { 1: prepare(one, 1), 5: prepare(one, 5) };
-              for (const r of results) { const x = replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1], ...(r.timeStopMins != null ? { timeStopMins: r.timeStopMins } : {}) }, prep[r.candle]); r.trades.push(...x); dayTrades.push(...x); }
+              for (const r of results) { const x = replay(one, pick, { ...base, candle: r.candle, trail: r.trail, stop: r.stop, startET: WINDOWS[r.hours][0], endET: WINDOWS[r.hours][1], rr: r.rr, ...(r.timeStopMins != null ? { timeStopMins: r.timeStopMins } : {}) }, prep[r.candle]); r.trades.push(...x); dayTrades.push(...x); }
               await new Promise(r => setImmediate(r));
             }
             // live rank: at the moment of the buy, where the stock stood among the day's gappers priced $1-$20 by % up
