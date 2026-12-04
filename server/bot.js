@@ -75,7 +75,9 @@ const STRATEGIES = {
       // the cross, as it happens (no waiting for the candle to close)
       if (!(prev.ema <= prev.vwap && cur.ema > cur.vwap)) return { skip: 'no cross' };
       // today's regular session low, and it came before the climb back
-      const today = c.filter(b => b.day === cur.day && etMin(b.time * 1000) >= 570);
+      // (in pre-market, where there is no regular session yet, the low since 04:00 New York)
+      const pre = etMin(cur.time * 1000) < 570;
+      const today = c.filter(b => b.day === cur.day && (pre || etMin(b.time * 1000) >= 570));
       if (today.length < bars(10)) return { skip: 'too early in the day' };
       let lo = Infinity, loI = -1; today.forEach((b, i) => { if (b.low < lo) { lo = b.low; loI = i; } });
       if (loI > today.length - 1 - bars(5)) return { skip: 'low of day is too recent, no turn yet' };
