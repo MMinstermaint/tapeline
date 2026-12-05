@@ -195,6 +195,22 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <p class="help" style="margin:10px 0 0">Estimates. Entry is the breakout candle's close plus 0.1%; if a minute touched the stop it counts as stopped first. The stocks are each day's 25 biggest gappers, picked only from what was known at the open. News comes from Alpaca's archive, which misses some small-cap headlines. Under ~30 trades can easily be luck.</p>
     </div>
   </section>
+  <section class="card" id="iorb">
+    <div class="perfHead"><h2>Strategy test: SPX 15 minute opening range breakout</h2><span class="grow"></span>
+      <label style="font-size:12.5px;color:var(--mute)">Past <select id="iorbDays"><option value="250" selected>1 year</option><option value="750">3 years</option><option value="1250">5 years</option></select></label>
+      <button class="primary" id="iorbRun" style="background:var(--sig);border-color:var(--sig)">Run backtest</button></div>
+    <p class="help">A separate strategy, for testing only: it never trades. The high and low of the first 15 minutes (14:30-14:45 UK). The first break above the high buys, the first break below the low sells short. Stop 3 SPX points, target 9 points, one trade a day, otherwise closed at 21:00 UK. Runs on SPY (Alpaca has no SPX index data) with 1 SPY dollar = 10 SPX points.</p>
+    <p id="iorbStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
+    <div id="iorbOut" hidden>
+      <div class="tbl"><table><thead><tr><th>Test</th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg per trade</th><th class="n">Total points</th><th class="n">Profit factor</th><th class="n">Targets / stops / to close</th><th class="n">Worst drawdown</th></tr></thead><tbody id="iorbVar"></tbody></table></div>
+      <div class="grid2">
+        <div><h2 style="font-size:14px">Long vs short (your rules)</h2><div class="tbl"><table><tbody id="iorbSide"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By size of the opening range</h2><div class="tbl"><table><tbody id="iorbRange"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By year</h2><div class="tbl"><table><tbody id="iorbYear"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By month</h2><div class="tbl"><table><tbody id="iorbMonth"></tbody></table></div></div>
+      </div>
+    </div>
+  </section>
   <form class="card" id="setForm">
     <h2>Bot settings</h2>
     <p class="help">These are saved straight away when you press Save, even while the bot is running.</p>
@@ -397,6 +413,17 @@ $('pmhPick').onchange=renderPmhPick;
 async function pmhPoll(){try{const r=await fetch('/api/strategies/pmh/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderPmh(j);if(j.running)setTimeout(pmhPoll,2000)}catch(e){}}
 $('pmhRun').onclick=async()=>{try{const r=await fetch('/api/strategies/pmh/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('pmhDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderPmh(j);setTimeout(pmhPoll,1000)}catch(e){toast(e.message)}};
 pmhPoll();
+/* ---------- index ORB backtest (separate strategy) ---------- */
+const PT=v=>v==null||!isFinite(v)?'–':(v>0?'+':'')+v.toFixed(1)+' pts';
+const iorbRows=l=>l.map(b=>`<tr><td>${esc(b.label)}</td><td class="n">${b.n}</td><td class="n">${PCT(b.win)}</td><td class="n ${cls(b.pts)}">${PT(b.pts)}</td></tr>`).join('');
+function renderIorb(j){$('iorbRun').disabled=j.running;
+  $('iorbStatus').textContent=j.running?('Running… '+(j.progress||'')):j.error?('Backtest failed: '+j.error):'';
+  const r=j.result;$('iorbOut').hidden=!r;if(!r)return;
+  $('iorbVar').innerHTML=r.variants.map(v=>`<tr style="${v.main?'font-weight:700':''}"><td>${esc(v.name)}</td><td class="n">${v.n}</td><td class="n">${PCT(v.win)}</td><td class="n ${cls(v.avgPts)}">${PT(v.avgPts)}</td><td class="n ${cls(v.pts)}">${PT(v.pts)}</td><td class="n">${v.pf!=null?v.pf.toFixed(2):'–'}</td><td class="n">${v.targets} / ${v.stops} / ${v.held}</td><td class="n neg">${PT(v.maxDD)}</td></tr>`).join('');
+  $('iorbSide').innerHTML=iorbRows(r.bySide);$('iorbRange').innerHTML=iorbRows(r.byRange);$('iorbYear').innerHTML=iorbRows(r.byYear);$('iorbMonth').innerHTML=iorbRows(r.byMonth);}
+async function iorbPoll(){try{const r=await fetch('/api/strategies/indexorb/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderIorb(j);if(j.running)setTimeout(iorbPoll,2000)}catch(e){}}
+$('iorbRun').onclick=async()=>{try{const r=await fetch('/api/strategies/indexorb/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('iorbDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderIorb(j);setTimeout(iorbPoll,1000)}catch(e){toast(e.message)}};
+iorbPoll();
 /* ---------- why the bot bought ---------- */
 const vol=v=>v==null?'–':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'K':String(Math.round(v));
 function whyHtml(w){
