@@ -34,6 +34,11 @@ const VARIANTS = [
   { id: 'r60', name: '60 min range, 3 pt stop, 9 pt target', range: 60 },
   { id: 'opp', name: 'Opposite stop: stop at the other side of the range, 3:1 target', stop: 'range' },
   { id: 'eod', name: 'Range stop, no target: hold to the close (the paper version)', stop: 'range', target: 0 },
+  // breakeven tests (asked 2026-12-05): once the trade is 3 points up, the stop moves to the entry
+  { id: 'be', name: 'Your rules + stop to breakeven at +3 pts', be: 3 },
+  { id: 'beS5', name: '5 pt stop, 15 pt target + breakeven at +3 pts', stop: 5, target: 15, be: 3 },
+  { id: 'beOpp', name: 'Range stop, 3:1 target + breakeven at +3 pts', stop: 'range', be: 3 },
+  { id: 'beOpp9', name: 'Range stop, 9 pt target + breakeven at +3 pts', stop: 'range', fixedTarget: 9, be: 3 },
 ].map(v => ({ range: 15, stop: 3, target: 9, side: 'both', trend: false, ...v }));
 
 function startIndexOrb({ getSettings, log }) {
@@ -66,7 +71,7 @@ function startIndexOrb({ getSettings, log }) {
     const rng = m.filter(b => b.min < 570 + v.range), after = m.filter(b => b.min >= 570 + v.range);
     if (rng.length < v.range * 0.6 || !after.length) return null;
     const hi = Math.max(...rng.map(b => b.high)), lo = Math.min(...rng.map(b => b.low));
-    const stopD = v.stop === 'range' ? (hi - lo) : v.stop / PTS, tgtD = v.target === 0 ? 0 : v.stop === 'range' ? 3 * stopD : v.target / PTS;
+    const stopD = v.stop === 'range' ? (hi - lo) : v.stop / PTS, tgtD = v.target === 0 ? 0 : v.fixedTarget ? v.fixedTarget / PTS : v.stop === 'range' ? 3 * stopD : v.target / PTS;
     for (let i = 0; i < after.length; i++) {
       const b = after[i], upBreak = b.high > hi, dnBreak = b.low < lo;
       if (!upBreak && !dnBreak) continue;
@@ -75,14 +80,16 @@ function startIndexOrb({ getSettings, log }) {
       if ((v.side === 'long' && dir < 0) || (v.side === 'short' && dir > 0)) return null; // one trade a day: the first break only
       if (v.trend && trendUp != null && (dir > 0) !== trendUp) return null;
       const entry = dir > 0 ? Math.max(hi, b.open) + 0.01 : Math.min(lo, b.open) - 0.01;
-      const stop = entry - dir * stopD, target = tgtD ? entry + dir * tgtD : null;
+      let stop = entry - dir * stopD; const target = tgtD ? entry + dir * tgtD : null;
       let exit = null, how = '', close = false;
       for (let j = i; j < after.length; j++) {
         const x = after[j];
         const hitStop = dir > 0 ? x.low <= stop : x.high >= stop, hitTgt = target != null && (dir > 0 ? x.high >= target : x.low <= target);
         // on the entry minute, only count the stop/target if the bar went that far past the entry
-        if (hitStop) { exit = dir > 0 ? Math.min(stop, j === i ? stop : x.open) : Math.max(stop, j === i ? stop : x.open); how = 'stop'; close = hitTgt; break; }
+        if (hitStop) { exit = dir > 0 ? Math.min(stop, j === i ? stop : x.open) : Math.max(stop, j === i ? stop : x.open); how = (dir > 0 ? stop >= entry : stop <= entry) ? 'breakeven' : 'stop'; close = hitTgt; break; }
         if (hitTgt) { exit = target; how = 'target'; break; }
+        // breakeven: once the trade has been far enough in profit, the stop moves to the entry (from the next minute)
+        if (v.be && (dir > 0 ? x.high >= entry + v.be / PTS : x.low <= entry - v.be / PTS) && (dir > 0 ? stop < entry : stop > entry)) stop = entry;
       }
       if (exit == null) { exit = after[after.length - 1].close; how = 'held to close'; }
       const pts = dir * (exit - entry) * PTS;
@@ -96,7 +103,7 @@ function startIndexOrb({ getSettings, log }) {
     const gw = w.reduce((a, t) => a + t.pts, 0), gl = -l.reduce((a, t) => a + t.pts, 0);
     let eq = 0, peak = 0, dd = 0; for (const t of list) { eq += t.pts; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); }
     return { n, win: n ? w.length / n : null, pts: gw - gl, avgPts: n ? (gw - gl) / n : null, avgR: n ? list.reduce((a, t) => a + t.r, 0) / n : null, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : null), maxDD: dd,
-      targets: list.filter(t => t.how === 'target').length, stops: list.filter(t => t.how === 'stop').length, held: list.filter(t => t.how === 'held to close').length, close: list.filter(t => t.close).length };
+      targets: list.filter(t => t.how === 'target').length, stops: list.filter(t => t.how === 'stop').length, be: list.filter(t => t.how === 'breakeven').length, held: list.filter(t => t.how === 'held to close').length, close: list.filter(t => t.close).length };
   }
 
   async function run(opts) {
