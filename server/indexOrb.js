@@ -38,6 +38,11 @@ const VARIANTS = [
   { id: 'be', name: 'Your rules + stop to breakeven at +3 pts', be: 3 },
   { id: 'beS5', name: '5 pt stop, 15 pt target + breakeven at +3 pts', stop: 5, target: 15, be: 3 },
   { id: 'beOpp', name: 'Range stop, 3:1 target + breakeven at +3 pts', stop: 'range', be: 3 },
+  // the minute the breakout happens: a 1 minute bar can't show whether its low came before or after the break,
+  // so the cautious rule above counts many of those as stopped. These only count the entry minute's stop if
+  // that minute closed past the stop (and its target is ignored).
+  { id: 'fair', name: 'Your rules, entry minute judged on its close', fair: true },
+  { id: 'fairBe', name: 'Your rules + breakeven at +3, entry minute judged on its close', fair: true, be: 3 },
   // entry on a candle close beyond the level, instead of the moment it trades there
   { id: 'c1', name: 'Your rules, but buy on a 1 min close beyond the level', confirm: 1 },
   { id: 'c5', name: 'Your rules, but buy on a 5 min close beyond the level', confirm: 5 },
@@ -95,6 +100,7 @@ function startIndexOrb({ getSettings, log }) {
       let exit = null, how = '', close = false;
       for (let j = v.confirm ? i + 1 : i; j < after.length; j++) {
         const x = after[j];
+        if (v.fair && j === i) { if (dir > 0 ? x.close <= stop : x.close >= stop) { exit = x.close; how = 'stop'; break; } continue; }
         const hitStop = dir > 0 ? x.low <= stop : x.high >= stop, hitTgt = target != null && (dir > 0 ? x.high >= target : x.low <= target);
         // on the entry minute, only count the stop/target if the bar went that far past the entry
         if (hitStop) { exit = dir > 0 ? Math.min(stop, j === i ? stop : x.open) : Math.max(stop, j === i ? stop : x.open); how = (dir > 0 ? stop >= entry : stop <= entry) ? 'breakeven' : 'stop'; close = hitTgt; break; }
