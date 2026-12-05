@@ -38,6 +38,10 @@ const VARIANTS = [
   { id: 'be', name: 'Your rules + stop to breakeven at +3 pts', be: 3 },
   { id: 'beS5', name: '5 pt stop, 15 pt target + breakeven at +3 pts', stop: 5, target: 15, be: 3 },
   { id: 'beOpp', name: 'Range stop, 3:1 target + breakeven at +3 pts', stop: 'range', be: 3 },
+  // entry on a candle close beyond the level, instead of the moment it trades there
+  { id: 'c1', name: 'Your rules, but buy on a 1 min close beyond the level', confirm: 1 },
+  { id: 'c5', name: 'Your rules, but buy on a 5 min close beyond the level', confirm: 5 },
+  { id: 'c1be', name: '1 min close entry + breakeven at +3 pts', confirm: 1, be: 3 },
   { id: 'beOpp9', name: 'Range stop, 9 pt target + breakeven at +3 pts', stop: 'range', fixedTarget: 9, be: 3 },
 ].map(v => ({ range: 15, stop: 3, target: 9, side: 'both', trend: false, ...v }));
 
@@ -73,16 +77,23 @@ function startIndexOrb({ getSettings, log }) {
     const hi = Math.max(...rng.map(b => b.high)), lo = Math.min(...rng.map(b => b.low));
     const stopD = v.stop === 'range' ? (hi - lo) : v.stop / PTS, tgtD = v.target === 0 ? 0 : v.fixedTarget ? v.fixedTarget / PTS : v.stop === 'range' ? 3 * stopD : v.target / PTS;
     for (let i = 0; i < after.length; i++) {
-      const b = after[i], upBreak = b.high > hi, dnBreak = b.low < lo;
+      const b = after[i];
+      let upBreak = b.high > hi, dnBreak = b.low < lo;
+      if (v.confirm) {
+        // wait for a candle (1 or 5 minutes) to close beyond the level; buy at that close
+        const endsCandle = v.confirm === 1 || (b.min + 1) % v.confirm === 0;
+        if (!endsCandle) continue;
+        upBreak = b.close > hi; dnBreak = b.close < lo;
+      }
       if (!upBreak && !dnBreak) continue;
       // the first break is the trade; if one minute broke both sides, the side nearer its open is taken as first
       let dir = upBreak && dnBreak ? (b.open - lo < hi - b.open ? -1 : 1) : upBreak ? 1 : -1;
       if ((v.side === 'long' && dir < 0) || (v.side === 'short' && dir > 0)) return null; // one trade a day: the first break only
       if (v.trend && trendUp != null && (dir > 0) !== trendUp) return null;
-      const entry = dir > 0 ? Math.max(hi, b.open) + 0.01 : Math.min(lo, b.open) - 0.01;
+      const entry = v.confirm ? b.close + dir * 0.01 : dir > 0 ? Math.max(hi, b.open) + 0.01 : Math.min(lo, b.open) - 0.01;
       let stop = entry - dir * stopD; const target = tgtD ? entry + dir * tgtD : null;
       let exit = null, how = '', close = false;
-      for (let j = i; j < after.length; j++) {
+      for (let j = v.confirm ? i + 1 : i; j < after.length; j++) {
         const x = after[j];
         const hitStop = dir > 0 ? x.low <= stop : x.high >= stop, hitTgt = target != null && (dir > 0 ? x.high >= target : x.low <= target);
         // on the entry minute, only count the stop/target if the bar went that far past the entry
