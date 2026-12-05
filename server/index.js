@@ -16,6 +16,7 @@ const { startBot } = require('./bot');
 const { startBacktest } = require('./backtest');
 const { startOrb } = require('./orb');
 const { startPmh } = require('./pmh');
+const { startIndexOrb } = require('./indexOrb');
 const VERSION = require('../package.json').version;
 /* global __UPDATE_REPO__ */
 const UPDATE_REPO = typeof __UPDATE_REPO__ !== 'undefined' ? __UPDATE_REPO__ : (process.env.UPDATE_REPO || '');
@@ -131,6 +132,7 @@ const bot = startBot({ engine, dataDir, getSettings: () => settings, saveSetting
 const backtest = startBacktest({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const orb = startOrb({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const pmh = startPmh({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
+const indexOrb = startIndexOrb({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -149,6 +151,7 @@ const server = http.createServer(async (req, res) => {
   if (await backtest.handle(req, res, p, readBody, json)) return;
   if (await orb.handle(req, res, p, readBody, json)) return;
   if (await pmh.handle(req, res, p, readBody, json)) return;
+  if (await indexOrb.handle(req, res, p, readBody, json)) return;
   if (await bot.handle(req, res, p, readBody, json)) return;
   if (p === '/journal') p = '/journal.html';
   if (p === '/bot') p = '/bot.html';
