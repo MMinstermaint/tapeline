@@ -593,6 +593,7 @@ function vImport(){
       <li>Pick the dates and press <b>Download</b> (CSV).</li>
       <li>Choose that file below.</li></ol>
     <label><button class="primary" onclick="this.nextElementSibling.click()">Choose IG file…</button><input type="file" id="igFile" accept=".csv,text/csv" hidden></label>
+    ${S.mode==='app'?'<button onclick="igSync()" title="Uses the IG connection from the Trade page">Sync from IG (Trade page connected)</button>':''}
     <span class="note" style="margin-left:8px">Importing the same dates twice is fine: bets already in your journal are skipped.</span>
     <div id="igMsg" style="margin-top:10px"></div></div>
   <div class="card"><h3>Import a file from another broker</h3>
@@ -623,9 +624,20 @@ function igImport(text){
   const box=$('igMsg'),rows=parseCSV(text);
   const hi=rows.findIndex(r=>r.some(c=>/^marketname$/i.test(String(c).trim())));
   if(hi<0){box.innerHTML='<p class="err">This doesn\'t look like IG\'s transaction history (no MarketName column). Download it from My IG, History, as CSV.</p>';return}
+  igRows(rows[hi],rows.slice(hi+1),box);
+}
+// Tapeline Trade page connected: pull closed bets straight from IG (same columns as the file)
+async function igSync(){
+  const box=$('igMsg');box.innerHTML='<p class="note">Fetching your closed bets from IG…</p>';
+  try{const r=await api('/api/ig/transactions');if(!r.rows.length){box.innerHTML='<p class="note">No closed bets on IG in the last 90 days.</p>';return}
+    const head=Object.keys(r.rows[0]);igRows(head,r.rows.map(o=>head.map(k=>o[k])),box)}
+  catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>'}
+}
+function igRows(headRow,dataRows,box){
+  const rows=[headRow,...dataRows],hi=0;
   const head=rows[hi].map(c=>String(c).trim().toLowerCase()),col=n=>head.indexOf(n.toLowerCase());
   const C={sum:col('Summary'),mkt:col('MarketName'),ref:col('Reference'),open:col('Open level'),close:col('Close level'),size:col('Size'),pl:col('PL Amount'),cash:col('Cash transaction'),t:col('DateUtc'),ot:col('OpenDateUtc'),cur:col('CurrencyIsoCode')};
-  const n=v=>{let s=String(v??'').trim();const neg=/^\(.*\)$/.test(s)||/^-/.test(s);s=s.replace(/[^0-9.]/g,'');const x=parseFloat(s);return isFinite(x)?(neg?-x:x):NaN};
+  const n=v=>{let s=String(v??'').trim();const neg=/^\(.*\)$/.test(s)||/-/.test(s);s=s.replace(/[^0-9.]/g,'');const x=parseFloat(s);return isFinite(x)?(neg?-x:x):NaN};
   const utc=v=>{const s=String(v||'').trim();if(!s)return NaN;return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s)?s:s.replace(' ','T')+'Z')};
   const have=new Set(S.fills.map(f=>f.id)),add=[];let skipped=0,dup=0,other=new Set();
   for(const r of rows.slice(hi+1)){
