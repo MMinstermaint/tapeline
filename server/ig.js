@@ -160,6 +160,8 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
     else T.bars.set(m, { time: m, open: px, high: px, low: px, close: px, volume: 1 });
   }
 
+  const mid = (x, k) => x[k] && x[k].bid != null && x[k].ask != null ? (x[k].bid + x[k].ask) / 2 : (x[k] ? x[k].bid ?? x[k].ask : null);
+  const toBars = (prices) => (prices || []).map(x => ({ time: Math.floor(Date.parse(x.snapshotTimeUTC + (x.snapshotTimeUTC && !/Z$/.test(x.snapshotTimeUTC) ? 'Z' : '')) / 1000), open: mid(x, 'openPrice'), high: mid(x, 'highPrice'), low: mid(x, 'lowPrice'), close: mid(x, 'closePrice'), volume: x.lastTradedVolume || 0 })).filter(b => b.time && b.close != null);
   // today's 1 minute bars (mid prices): IG's own history once a day per market, then live ticks on top
   async function bars(epic) {
     const day = new Date().toISOString().slice(0, 10), H = hist[epic];
@@ -171,17 +173,32 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
         try {
           const f = from.toISOString().slice(0, 19), t = new Date().toISOString().slice(0, 19);
           const { j } = await call('GET', `/prices/${encodeURIComponent(epic)}?resolution=MINUTE&from=${f}&to=${t}&pageSize=0`, { version: 3 });
-          const mid = (x, k) => x[k] && x[k].bid != null && x[k].ask != null ? (x[k].bid + x[k].ask) / 2 : (x[k] ? x[k].bid ?? x[k].ask : null);
-          const got = (j.prices || []).map(x => ({ time: Math.floor(Date.parse(x.snapshotTimeUTC + (x.snapshotTimeUTC && !/Z$/.test(x.snapshotTimeUTC) ? 'Z' : '')) / 1000), open: mid(x, 'openPrice'), high: mid(x, 'highPrice'), low: mid(x, 'lowPrice'), close: mid(x, 'closePrice'), volume: x.lastTradedVolume || 0 })).filter(b => b.time && b.close != null);
+          const got = toBars(j.prices);
           list = (list || []).concat(got.filter(b => !list || !list.length || b.time > list[list.length - 1].time));
           hist[epic] = { day, at: Date.now(), bars: list, allowance: j.metadata && j.metadata.allowance ? j.metadata.allowance.remainingAllowance : null };
           saveHist();
         } catch (e) { if (!list) list = []; log('IG price history: ' + e.message); }
       }
     }
-    const T = ticks.get(epic), out = new Map((list || []).map(b => [b.time, b]));
-    if (T && T.day === day) for (const [m, b] of T.bars) { const o = out.get(m); out.set(m, o ? { ...o, high: Math.max(o.high, b.high), low: Math.min(o.low, b.low), close: b.close } : b); }
-    return { bars: [...out.values()].sort((a, b) => a.time - b.time), allowance: hist[epic] ? hist[epic].allowance : null };
+    let last = null;
+    if (!list || !list.length) last = await lastSession(epic);
+    const T = ticks.get(epic), out = new Map((last ? last.bars : list || []).map(b => [b.time, b]));
+    const live = T && T.day === day && T.bars.size;
+    if (live) for (const [m, b] of T.bars) { const o = out.get(m); out.set(m, o ? { ...o, high: Math.max(o.high, b.high), low: Math.min(o.low, b.low), close: b.close } : b); }
+    return { bars: [...out.values()].sort((a, b) => a.time - b.time), allowance: last ? last.allowance : hist[epic] ? hist[epic].allowance : null, last: !!last && !live };
+  }
+  // nothing today yet (weekend, or before 13:00 UK): show the last 8 hours IG has, which is the end of the last
+  // session. Fetched at most every 3 hours per market, so it costs ~480 points of IG's weekly allowance at most.
+  async function lastSession(epic) {
+    const k = epic + ':last', L = hist[k];
+    if (!L || Date.now() - L.at > 3 * 3600e3) {
+      try {
+        const { j } = await call('GET', `/prices/${encodeURIComponent(epic)}?resolution=MINUTE&max=480&pageSize=0`, { version: 3 });
+        hist[k] = { at: Date.now(), bars: toBars(j.prices), allowance: j.metadata && j.metadata.allowance ? j.metadata.allowance.remainingAllowance : null };
+        saveHist();
+      } catch (e) { log('IG price history: ' + e.message); if (!L) return { bars: [], allowance: null }; }
+    }
+    return { bars: hist[k].bars, allowance: hist[k].allowance };
   }
 
   async function positions() {

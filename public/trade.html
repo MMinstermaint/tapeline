@@ -41,6 +41,7 @@ main{display:grid;grid-template-columns:1fr 330px;gap:12px;padding-block:12px 40
 @media (max-width:980px){main{grid-template-columns:1fr}}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
 #chart{height:540px;border:1px solid var(--line);border-radius:10px;background:var(--panel);position:relative;overflow:hidden}
+#chartNote{position:absolute;top:6px;right:70px;z-index:3;font-size:12px;color:var(--mute);background:var(--panel,transparent);padding:2px 6px;border-radius:4px;pointer-events:none}
 #chart .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute);padding:20px;text-align:center}
 #legend{position:absolute;left:10px;top:8px;z-index:3;font:12px "Roboto Mono",monospace;color:var(--mute);pointer-events:none}
 .quote{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
@@ -108,7 +109,7 @@ td input{width:90px;min-height:30px;padding:3px 6px}
       <select id="orSel" title="Opening range"><option value="0">No opening range</option><option value="us15" selected>US open, 15 min</option><option value="us5">US open, 5 min</option><option value="us30">US open, 30 min</option><option value="uk15">UK open, 15 min</option></select>
       <button id="vwapBtn" aria-pressed="true">VWAP</button>
     </div>
-    <div id="chart"><div id="legend"></div><div class="msg">Loading…</div></div>
+    <div id="chart"><div id="legend"></div><div id="chartNote" hidden></div><div class="msg">Loading…</div></div>
     <p class="help">Prices are IG's mid price, so the chart matches what you bet on. Times are UK time. Drag a position's stop or target line on the chart to move it (you'll be asked to confirm). VWAP uses IG's tick counts, as there's no real volume on index bets.</p>
   </div>
   <aside>
@@ -208,7 +209,7 @@ function initChart(){
   dragInit(box);
 }
 async function loadBars(){
-  try{const r=await api('bars?epic='+encodeURIComponent(ST.epic));ST.bars=r.bars||[];drawBars(true)}catch(e){toast(e.message)}
+  try{const r=await api('bars?epic='+encodeURIComponent(ST.epic));ST.bars=r.bars||[];ST.last=!!r.last;const n=$('chartNote');if(r.last&&ST.bars.length){n.hidden=false;n.textContent='Market closed: showing the last session ('+new Date(ST.bars[ST.bars.length-1].time*1000).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'Europe/London'})+')'}else if(!ST.bars.length){n.hidden=false;n.textContent='No price history from IG yet'}else n.hidden=true;drawBars(true)}catch(e){toast(e.message)}
 }
 function agg(b1,m){if(m===1)return b1;const out=[];for(const b of b1){const t=Math.floor(b.time/(m*60))*m*60,l=out[out.length-1];if(l&&l.time===t){l.high=Math.max(l.high,b.high);l.low=Math.min(l.low,b.low);l.close=b.close;l.volume+=b.volume}else out.push({...b,time:t})}return out}
 function drawBars(fit){
