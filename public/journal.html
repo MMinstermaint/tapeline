@@ -126,7 +126,7 @@ tr.click:hover td{background:var(--sel)}
 <header><div class="wrap">
   <h1>Tape<b>line</b> Journal</h1>
   <nav id="nav">
-    <a href="#dash">Dashboard</a><a href="#trades">Trades</a><a href="#cal">Calendar</a><a href="#reports">Reports</a><a href="#import">Import</a>
+    <a href="#dash">Dashboard</a><a href="#trades">Trades</a><a href="#cal">Calendar</a><a href="#reports">Reports</a><a href="#import">Import</a><a href="/stake" target="tapeline-stake">Stake calculator</a>
   </nav>
   <span class="grow"></span>
   <span id="modeBadge" class="badge"></span>
@@ -142,6 +142,7 @@ tr.click:hover td{background:var(--sel)}
     <label id="fToL" hidden>To<input type="date" id="fTo"></label>
     <label>Symbol<input type="search" id="fSym" placeholder="Any" size="7" autocomplete="off"></label>
     <label>Tag<select id="fTag"><option value="">Any</option></select></label>
+    <label id="fAcctL" hidden>Account<select id="fAcct"><option value="usd">US shares ($)</option><option value="ig">IG spread bets (£)</option></select></label>
     <label>Side<select id="fSide"><option value="">Both</option><option value="long">Long</option><option value="short">Short</option></select></label>
     <label>Result<select id="fRes"><option value="">All</option><option value="win">Winners</option><option value="loss">Losers</option></select></label>
     <span class="grow"></span>
@@ -161,7 +162,8 @@ try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')
 function toast(m,ms=3500){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',ms)}
 
 /* ---------- formatting & time ---------- */
-const money=(v,sign=true)=>{if(v==null||!isFinite(v))return '–';const s=Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return (v<0?'-':sign&&v>0?'+':'')+'$'+s};
+let CUR='$'; // £ while looking at IG spread bets
+const money=(v,sign=true)=>{if(v==null||!isFinite(v))return '–';const s=Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return (v<0?'-':sign&&v>0?'+':'')+CUR+s};
 const cls=v=>v>0?'pos':v<0?'neg':'';
 const px=v=>v==null?'–':v<1?v.toFixed(4):v.toFixed(2);
 const pct=v=>isFinite(v)?(v*100).toFixed(1)+'%':'–';
@@ -253,6 +255,9 @@ const tagsOf=t=>(S.meta[t.id]&&S.meta[t.id].tags)||[];
 
 /* ---------- filters ---------- */
 const F=LS.get('tlj-filters',{range:'all',from:'',to:'',sym:'',tag:'',side:'',res:''});
+const isIG=t=>t.src==='IG';
+// which account the journal shows: only matters once there are IG spread bets (they're in £, the rest in $)
+function acct(){if(!TRADES.some(isIG))return '';return F.acct||(isIG(TRADES[0])?'ig':'usd')}
 function rangeDates(){
   const t=todayET(),wd=new Date(t+'T12:00:00Z').getUTCDay();
   switch(F.range){
@@ -268,7 +273,8 @@ function rangeDates(){
 }
 function filtered(){
   const [a,b]=rangeDates(),sym=F.sym.trim().toUpperCase();
-  return TRADES.filter(t=>t.date>=a&&t.date<=b&&(!sym||t.sym===sym)&&(!F.tag||tagsOf(t).includes(F.tag))&&(!F.side||t.side===F.side)
+  const ac=acct();
+  return TRADES.filter(t=>(!ac||(ac==='ig')===isIG(t))&&t.date>=a&&t.date<=b&&(!sym||t.sym===sym)&&(!F.tag||tagsOf(t).includes(F.tag))&&(!F.side||t.side===F.side)
     &&(!F.res||(F.res==='win'?t.closed&&t.pnl>0:t.closed&&t.pnl<0)));
 }
 function refreshTags(){
@@ -277,8 +283,8 @@ function refreshTags(){
   if(v&&!all.has(v))sel.insertAdjacentHTML('beforeend',`<option>${esc(v)}</option>`);sel.value=v;
 }
 function bindFilters(){
-  const ids={fRange:'range',fFrom:'from',fTo:'to',fSym:'sym',fTag:'tag',fSide:'side',fRes:'res'};
-  for(const [id,k] of Object.entries(ids)){const el=$(id);el.value=F[k];el.addEventListener(el.type==='search'?'input':'change',()=>{F[k]=el.value;LS.set('tlj-filters',F);syncRange();render()})}
+  const ids={fRange:'range',fFrom:'from',fTo:'to',fSym:'sym',fTag:'tag',fSide:'side',fRes:'res',fAcct:'acct'};
+  for(const [id,k] of Object.entries(ids)){const el=$(id);el.value=F[k]||(k==='acct'?'usd':'');el.addEventListener(el.type==='search'?'input':'change',()=>{F[k]=el.value;LS.set('tlj-filters',F);syncRange();render()})}
   $('fTz').value=S.tz;$('fTz').onchange=()=>{S.tz=$('fTz').value;LS.set('tlj-tz',S.tz);render()};
   syncRange();
 }
@@ -311,7 +317,7 @@ const probe=document.createElement('i');probe.style.display='none';document.body
 const css=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color};
 const alpha=(c,a)=>c.replace(/^rgb\((.*)\)$/,`rgba($1,${a})`);
 function niceTicks(lo,hi,n=4){const span=hi-lo||1,step0=span/n,mag=10**Math.floor(Math.log10(step0)),step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=step0);const out=[];for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step)out.push(+v.toFixed(10));return out}
-const kfmt=v=>{const a=Math.abs(v);return (v<0?'-':'')+'$'+(a>=1e4?(a/1e3).toFixed(0)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':a.toFixed(0))};
+const kfmt=v=>{const a=Math.abs(v);return (v<0?'-':'')+CUR+(a>=1e4?(a/1e3).toFixed(0)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':a.toFixed(0))};
 function equityChart(box,trades){
   const W=box.clientWidth||600,H=box.clientHeight||240,m={l:52,r:12,t:12,b:24};
   if(!trades.length){box.innerHTML='<div class="empty">No closed trades in this range.</div>';return}
@@ -530,6 +536,7 @@ async function drawTradeChart(t){
   const from=t.open-45*6e4,to=Math.max(t.close,t.open)+45*6e4;
   try{
     if(barCache.has(t.id))bars=barCache.get(t.id);
+    else if(isIG(t)){box.innerHTML='<div class="msg">No chart for IG markets here. Look the trade up on TradingView: '+esc(new Date(t.open).toLocaleString('en-GB'))+'.</div>';return}
     else if(S.mode==='app'&&S.hasAlpaca){bars=(await api(`/api/journal/bars?sym=${encodeURIComponent(t.sym)}&from=${from}&to=${to}`)).bars}
     else if(t.src==='Example'){bars=fakeBars(t,from,to)}
     else{box.innerHTML=`<div class="msg">${S.mode==='app'?'Add your Alpaca keys in Tapeline Settings to see charts for your trades.':'Charts for your own trades appear when you open the journal from Tapeline, which fetches the candles with your Alpaca keys.'}</div>`;return}
@@ -578,6 +585,16 @@ function vImport(){
     <label><button class="primary" onclick="this.nextElementSibling.click()">Choose TradeZero file…</button><input type="file" id="tzFile" accept=".csv,.xls,.xlsx,text/csv" hidden></label>
     <span class="note" style="margin-left:8px">Fees, short sales and covers come in too. Overlapping dates are fine: trades already in your journal are skipped.</span>
     <div id="tzMsg" style="margin-top:10px"></div></div>
+  <div class="card" id="igCard"><h3>IG (spread bets)</h3>
+    <p class="note" style="margin-top:0">Bring in your closed IG spread bets. Profits show in £, and the journal gets an Account switch so they stay apart from your US share trades.</p>
+    <ol class="note" style="margin:0 0 10px;padding-left:20px;line-height:1.7">
+      <li>Log in to IG in a web browser (My IG).</li>
+      <li>Open <b>Live accounts</b>, then <b>History</b> (or <b>Transaction history</b>).</li>
+      <li>Pick the dates and press <b>Download</b> (CSV).</li>
+      <li>Choose that file below.</li></ol>
+    <label><button class="primary" onclick="this.nextElementSibling.click()">Choose IG file…</button><input type="file" id="igFile" accept=".csv,text/csv" hidden></label>
+    <span class="note" style="margin-left:8px">Importing the same dates twice is fine: bets already in your journal are skipped.</span>
+    <div id="igMsg" style="margin-top:10px"></div></div>
   <div class="card"><h3>Import a file from another broker</h3>
     <p class="note">Export your executions or trade history from your broker as CSV or Excel. Tapeline finds the date, symbol, side, shares and price columns. Check the matches below before importing. Importing the same file twice won't double up.</p>
     <input type="file" id="csvFile" accept=".csv,text/csv,.txt,.xls,.xlsx">
@@ -589,12 +606,48 @@ function vImport(){
     <span class="grow"></span><button class="danger" id="clrBtn">Clear journal</button></div></div>
   </div>`;
   $('csvFile').onchange=e=>{const f=e.target.files[0];if(f)readTable(f,'csvMap').then(t=>t&&csvMapper(t,f.name,'csvMap'));e.target.value=''};
+  $('igFile').onchange=e=>{const f=e.target.files[0];if(f)readTable(f,'igMsg').then(t=>t&&igImport(t));e.target.value=''};
   $('tzFile').onchange=e=>{const f=e.target.files[0];if(f)readTable(f,'tzMsg').then(t=>t&&tzQuickImport(t,f.name));e.target.value=''};
   $('rmSample').onclick=()=>{const n=S.fills.length;S.fills=S.fills.filter(f=>f.src!=='Example');for(const k of Object.keys(S.meta))if(k.includes('ex:'))delete S.meta[k];persist('fills');persist('meta');build();toast(`Removed ${n-S.fills.length} example executions.`)};
   $('expBtn').onclick=()=>{const blob=new Blob([JSON.stringify({app:'Tapeline Journal',version:1,saved:new Date().toISOString(),fills:S.fills,trades:S.meta,days:S.days})],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`tapeline-journal-${todayET()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
   $('restFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!Array.isArray(j.fills))throw 0;const have=new Set(S.fills.map(x=>x.id));let n=0;for(const x of j.fills)if(!have.has(x.id)){S.fills.push(x);n++}
     Object.assign(S.meta,j.trades||{});Object.assign(S.days,j.days||{});persist('fills');persist('meta');build();toast(`Restored ${n} executions and your notes.`)}catch(err){toast('That file is not a Tapeline Journal backup.')}};r.readAsText(f)};
   let armed=false;$('clrBtn').onclick=()=>{if(!armed){armed=true;$('clrBtn').textContent='Click again to clear everything';return}S.fills=[];S.meta={};S.days={};persist('fills');persist('meta');build();toast('Journal cleared.');render()};
+}
+// IG transaction history: TextDate, Summary, MarketName, Period, ProfitAndLoss, Transaction type, Reference, Open level,
+// Close level, Size, Currency, PL Amount, Cash transaction, DateUtc, OpenDateUtc, CurrencyIsoCode.
+// Each "Closed position" row becomes an opening fill and a closing fill. Size is £ a point, so it works like shares;
+// the direction comes from whether the P&L matches the move, and any gap to IG's own £ P&L goes in as a fee,
+// so the journal's net always equals IG's figure.
+function igImport(text){
+  const box=$('igMsg'),rows=parseCSV(text);
+  const hi=rows.findIndex(r=>r.some(c=>/^marketname$/i.test(String(c).trim())));
+  if(hi<0){box.innerHTML='<p class="err">This doesn\'t look like IG\'s transaction history (no MarketName column). Download it from My IG, History, as CSV.</p>';return}
+  const head=rows[hi].map(c=>String(c).trim().toLowerCase()),col=n=>head.indexOf(n.toLowerCase());
+  const C={sum:col('Summary'),mkt:col('MarketName'),ref:col('Reference'),open:col('Open level'),close:col('Close level'),size:col('Size'),pl:col('PL Amount'),cash:col('Cash transaction'),t:col('DateUtc'),ot:col('OpenDateUtc'),cur:col('CurrencyIsoCode')};
+  const n=v=>{let s=String(v??'').trim();const neg=/^\(.*\)$/.test(s)||/^-/.test(s);s=s.replace(/[^0-9.]/g,'');const x=parseFloat(s);return isFinite(x)?(neg?-x:x):NaN};
+  const utc=v=>{const s=String(v||'').trim();if(!s)return NaN;return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s)?s:s.replace(' ','T')+'Z')};
+  const have=new Set(S.fills.map(f=>f.id)),add=[];let skipped=0,dup=0,other=new Set();
+  for(const r of rows.slice(hi+1)){
+    if(!r.length||r.every(c=>!String(c).trim()))continue;
+    const summary=String(r[C.sum]||'');
+    if(String(r[C.cash]).toLowerCase()==='true'||!/closed|close/i.test(summary)){skipped++;continue}
+    const ol=n(r[C.open]),cl=n(r[C.close]),size=Math.abs(n(r[C.size])),pl=n(r[C.pl]),t1=utc(r[C.t]),t0=utc(r[C.ot]);
+    if(!(ol>0&&cl>0&&size>0&&isFinite(pl)&&t1>0)){skipped++;continue}
+    if(C.cur>=0&&r[C.cur]&&String(r[C.cur]).trim().toUpperCase()!=='GBP')other.add(String(r[C.cur]).trim());
+    const mkt=String(r[C.mkt]||'').replace(/\s+converted at.*$/i,'').trim()||'IG market';
+    // long if the P&L has the same sign as close minus open (falls back to the sign of Size)
+    const move=cl-ol,dir=move===0||pl===0?(n(r[C.size])<0?-1:1):Math.sign(move)===Math.sign(pl)?1:-1;
+    const fee=+(dir*move*size-pl).toFixed(2),ref=String(r[C.ref]||'').trim()||(mkt+t1);
+    const id='ig:'+ref+':'+t1;
+    if(have.has(id+':o')){dup++;continue}
+    const t0ok=t0>0&&t0<=t1?t0:t1-60e3;
+    add.push({id:id+':o',t:t0ok,sym:mkt,side:dir>0?'B':'S',qty:size,price:ol,fee:0,src:'IG'},{id:id+':c',t:t1,sym:mkt,side:dir>0?'S':'B',qty:size,price:cl,fee,src:'IG'});
+  }
+  if(!add.length){box.innerHTML=`<p class="${dup?'note':'err'}">${dup?`All ${dup} closed bets in this file are already in your journal.`:'No closed positions found in this file.'}</p>`;return}
+  S.fills.push(...add);persist('fills');F.acct='ig';LS.set('tlj-filters',F);build();
+  box.innerHTML=`<p>Imported <b>${add.length/2}</b> closed IG bets${dup?`, skipped ${dup} already in the journal`:''}${skipped?` (${skipped} other rows like deposits and funding ignored)`:''}. The journal now shows your IG account; switch with <b>Account</b> at the top.</p>${other.size?`<p class="err">Some bets were in ${esc([...other].join(', '))}, not £. They're shown as £ anyway.</p>`:''}`;
+  toast(`Imported ${add.length/2} IG bets.`);
 }
 // CSV as text; Excel files are turned into CSV with SheetJS, loaded only when needed
 let xlsxLib=null;
@@ -780,6 +833,7 @@ function render(){
   const h=location.hash||'#dash',[v,arg]=[h.split('/')[0],decodeURIComponent(h.split('/').slice(1).join('/'))];
   document.querySelectorAll('#nav a').forEach(a=>{if(a.getAttribute('href')===v||(v==='#trade'&&a.getAttribute('href')==='#trades')||(v==='#day'&&a.getAttribute('href')==='#cal'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
   $('filters').hidden=v==='#import'||v==='#trade'||v==='#day';
+  {const ac=acct();$('fAcctL').hidden=!ac;if(ac)$('fAcct').value=ac;const tr=v==='#trade'&&BYID.get(arg);CUR=(tr?isIG(tr):ac==='ig')?'£':'$'}
   ({'#dash':vDash,'#trades':vTrades,'#cal':vCal,'#reports':vReports,'#import':vImport,'#trade':()=>vTrade(arg),'#day':()=>vDay(arg)}[v]||vDash)();
 }
 addEventListener('hashchange',()=>{render();scrollTo(0,0)});

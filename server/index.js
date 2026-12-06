@@ -155,6 +155,7 @@ const server = http.createServer(async (req, res) => {
   if (await bot.handle(req, res, p, readBody, json)) return;
   if (p === '/journal') p = '/journal.html';
   if (p === '/bot') p = '/bot.html';
+  if (p === '/stake') p = '/stake.html';
   if (p === '/api/settings') {
     // custom header blocks other websites from changing settings through your browser
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
