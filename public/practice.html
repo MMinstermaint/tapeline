@@ -79,6 +79,14 @@ td input{width:90px;min-height:30px;padding:3px 6px}
 .badge{background:color-mix(in srgb,var(--sig) 22%,transparent);color:var(--sig)}
 button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:700}
 .play{margin-top:8px}
+#chart .measure{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.measure .mbox{position:absolute;border:1px solid}
+.measure .lbl{position:absolute;padding:6px 9px;border-radius:6px;color:#fff;font:600 12.5px/1.35 "Roboto Mono",monospace;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.measure .lbl span{display:block;font-weight:400;opacity:.9}
+.indpop{position:absolute;z-index:50;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:250px;box-shadow:0 8px 24px rgba(0,0,0,.3);font-size:13px}
+.indpop label{display:flex;align-items:center;gap:7px;padding:4px 2px;cursor:pointer}
+.indpop i{display:inline-block;width:14px;height:3px;border-radius:2px}.indpop i.pn{background:var(--mute);height:8px;width:3px;margin:0 5px}
+.indpop hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 #clock{position:absolute;right:70px;top:8px;z-index:3;font:12px "Roboto Mono",monospace;color:var(--mute);pointer-events:none}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
 .stats div{border:1px solid var(--line);border-radius:8px;padding:7px 10px}
@@ -102,18 +110,18 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
       <button id="dateBtn">Load date</button>
       <span class="grow"></span>
       <span class="mk" id="tf"><button data-m="1">1m</button><button data-m="5" aria-pressed="true">5m</button><button data-m="15">15m</button></span>
-      <button id="orBtn" aria-pressed="true" title="First 15 minutes' high and low">Opening range</button>
-      <button id="vwapBtn" aria-pressed="true">VWAP</button>
+      <button id="indBtn">Indicators ▾</button>
+      <button id="rulerBtn" aria-pressed="false" title="Measure: click a start and an end point. Shift + click works too. Esc clears it.">📏 Measure</button>
     </div>
     <div id="chart"><div id="legend"></div><div id="clock"></div><div class="msg">Press <b>New random day</b> to start.</div></div>
     <div class="bar play">
       <button id="playBtn" class="pri" title="Space">▶ Play</button>
-      <select id="speed" title="Speed"><option value="1">1× (real time)</option><option value="5">5×</option><option value="15">15×</option><option value="60" selected>60× (1 min a second)</option><option value="300">300×</option></select>
+      <select id="speed" title="Speed"><option value="1">1× (real time)</option><option value="5">5×</option><option value="15">15×</option><option value="60" selected>60× (1 min a second)</option><option value="300">300×</option><option value="900">900×</option></select>
       <button data-ff="1" title="Right arrow">+1 min</button><button data-ff="5">+5 min</button><button data-ff="15">+15 min</button><button data-ff="60">+1 hour</button><button data-ff="end">To the close</button>
       <span class="grow"></span>
       <button id="revealBtn">Reveal date</button>
     </div>
-    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500 / Dow ETFs converted to IG points, so they track IG's US 500 and Wall Street very closely but not to the point. Times are UK time. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min.</p>
+    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500 / Dow ETFs converted to IG points, so they track IG's US 500 and Wall Street very closely but not to the point. Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points.</p>
   </div>
   <aside>
     <div class="card">
@@ -142,6 +150,7 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script src="chart-tools.js"></script>
 <script>
 'use strict';
 try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
@@ -162,10 +171,11 @@ const hhmm=(s,tz)=>new Date(s*1000).toLocaleTimeString('en-GB',{hour:'2-digit',m
 const nice=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
 
 /* state: D = the day; i = how many of today's minute bars are fully shown; s = step inside the next bar (0-3) */
+const LV=Object.assign({vwap:true,or:true,pd:false,pm:false},LS.get('tlp-lv',{}));
 const ST={D:null,i:0,s:0,tf:LS.get('tlp-tf',5),playing:false,timer:null,pos:null,order:null,pick:false,revealed:false,orHi:null,orLo:null,log:[],sess:null};
 
 /* ---------- chart ---------- */
-let chart,candles,vwapS;const lines={};
+let chart,candles,vwapS,tools;const lines={};
 function initChart(){
   const L=window.LightweightCharts,box=$('chart');const m=box.querySelector('.msg');if(m)m.remove();
   const c=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.appendChild(e);const r=getComputedStyle(e).color;e.remove();return r}; // resolves light-dark() colours, which the chart can't read
@@ -175,30 +185,43 @@ function initChart(){
   candles=chart.addSeries(L.CandlestickSeries,{upColor:c('--up'),downColor:c('--down'),wickUpColor:c('--up'),wickDownColor:c('--down'),borderVisible:false,priceFormat:{type:'price',precision:1,minMove:0.1}});
   vwapS=chart.addSeries(L.LineSeries,{color:'#b06df0',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   chart.subscribeCrosshairMove(p=>{const d=p&&p.seriesData&&p.seriesData.get(candles);$('legend').textContent=d?`O ${lvl(d.open)}  H ${lvl(d.high)}  L ${lvl(d.low)}  C ${lvl(d.close)}`:''});
+  tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlp-ind',getBars:()=>ST.drawn,getStake:()=>ST.pos?ST.pos.size:(calc()||{}).size||null,
+    extraMenu:'<hr>'+[['vwap','VWAP'],['or','Opening range (first 15 min)'],['pd','Previous day high / low / close'],['pm','Pre-market high / low']].map(([k,n])=>`<label><input type="checkbox" data-lv="${k}" ${LV[k]?'checked':''}> <i class="pn"></i>${n}</label>`).join(''),
+    onMenu:pop=>pop.querySelectorAll('[data-lv]').forEach(c=>c.onchange=()=>{LV[c.dataset.lv]=c.checked;LS.set('tlp-lv',LV);draw(true)})});
   chart.subscribeClick(p=>{if(!ST.pick||!p.point)return;const px=candles.coordinateToPrice(p.point.y);if(px==null)return;$('stop').value=(+px).toFixed(1);ST.pick=false;$('pickStop').setAttribute('aria-pressed','false');calc()});
 }
 // chart time = UK wall clock, so the axis reads UK time
 const ct=s=>ukSec(s);
 
-// the bar being formed: open, then the nearer extreme, then the other, then the close
-function partial(b,s){
-  const up=b.close>=b.open,first=up?b.low:b.high,second=up?b.high:b.low;
-  if(s===0)return{...b,high:b.open,low:b.open,close:b.open};
-  if(s===1)return{...b,high:Math.max(b.open,first),low:Math.min(b.open,first),close:first};
-  if(s===2)return{...b,high:b.high,low:b.low,close:second};
-  return b;
+// Inside each minute the price moves second by second (60 ticks): it starts at the open, touches the bar's high and
+// low at made-up but repeatable moments, wobbles a little in between, and ends on the close. Only the open, high, low
+// and close are real; the path between them is a guess, the same every time you replay that minute.
+const TICKS=60,paths=new Map();
+function path(b){
+  let p=paths.get(b.time);if(p)return p;
+  let seed=(b.time/60)%2147483646+1;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+  const up=b.close>=b.open,e1=up?b.low:b.high,e2=up?b.high:b.low;
+  const t1=5+Math.floor(rnd()*20),t2=t1+8+Math.floor(rnd()*(TICKS-t1-14)),T=TICKS-1;
+  const knots=[[0,b.open],[t1,e1],[t2,e2],[T,b.close]];p=[];
+  for(let k=0;k<TICKS;k++){let j=0;while(j<knots.length-2&&k>knots[j+1][0])j++;const[x0,y0]=knots[j],[x1,y1]=knots[j+1];let v=x1===x0?y1:y0+(y1-y0)*(k-x0)/(x1-x0);
+    if(k!==0&&k!==t1&&k!==t2&&k!==T)v+=(rnd()-0.5)*(b.high-b.low)*0.15;p.push(Math.min(b.high,Math.max(b.low,Math.round(v*10)/10)))}
+  p[0]=b.open;p[t1]=e1;p[t2]=e2;p[T]=b.close;
+  paths.set(b.time,p);if(paths.size>3000)paths.delete(paths.keys().next().value);return p;
 }
-function shown(){const D=ST.D;const out=D.bars.slice(0,ST.i);if(ST.i<D.bars.length&&ST.s>0)out.push(partial(D.bars[ST.i],ST.s-1));return out}
-function price(){const D=ST.D;if(ST.i<D.bars.length&&ST.s>0)return partial(D.bars[ST.i],ST.s-1).close;const l=D.bars[ST.i-1]||D.prev[D.prev.length-1];return l?l.close:null}
-function nowSec(){const D=ST.D;if(ST.i<D.bars.length&&ST.s>0)return D.bars[ST.i].time;const l=D.bars[ST.i-1];return l?l.time+60:D.bars[0].time}
+// the bar after k ticks (1..60)
+function partial(b,k){const p=path(b);let h=-Infinity,l=Infinity;for(let j=0;j<k;j++){if(p[j]>h)h=p[j];if(p[j]<l)l=p[j]}return k>=TICKS?b:{...b,high:h,low:l,close:p[k-1],volume:Math.round(b.volume*k/TICKS)}}
+function shown(){const D=ST.D;const out=D.bars.slice(0,ST.i);if(ST.i<D.bars.length&&ST.s>0)out.push(partial(D.bars[ST.i],ST.s));return out}
+function price(){const D=ST.D;if(ST.i<D.bars.length&&ST.s>0)return path(D.bars[ST.i])[ST.s-1];const l=D.bars[ST.i-1]||D.prev[D.prev.length-1];return l?l.close:null}
+function nowSec(){const D=ST.D;if(ST.i<D.bars.length&&ST.s>0)return D.bars[ST.i].time+ST.s-1;const l=D.bars[ST.i-1];return l?l.time+60:D.bars[0].time}
 function agg(b1,m){if(m===1)return b1.map(b=>({...b}));const out=[];for(const b of b1){const t=Math.floor(b.time/(m*60))*m*60,l=out[out.length-1];if(l&&l.time===t){l.high=Math.max(l.high,b.high);l.low=Math.min(l.low,b.low);l.close=b.close;l.volume+=b.volume}else out.push({...b,time:t})}return out}
-const toC=b=>({time:ct(b.time),open:b.open,high:b.high,low:b.low,close:b.close});
+const toC=b=>({time:ct(b.time),open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume});
 function draw(full){
   if(!ST.D)return;const D=ST.D,today=shown(),tf=ST.tf;
-  if(full)candles.setData([...agg(D.prev,tf),...agg(today,tf)].map(toC));
-  else if(today.length){const t0=Math.floor(today[today.length-1].time/(tf*60))*tf*60;candles.update(toC(agg(today.filter(b=>b.time>=t0),tf)[0]))}
+  if(full){ST.drawn=[...agg(D.prev,tf),...agg(today,tf)].map(toC);candles.setData(ST.drawn)}
+  else if(today.length){const t0=Math.floor(today[today.length-1].time/(tf*60))*tf*60,c=toC(agg(today.filter(b=>b.time>=t0),tf)[0]);c.volume=today.filter(b=>b.time>=t0).reduce((a,b)=>a+b.volume,0);candles.update(c);const L=ST.drawn,l=L[L.length-1];if(l&&l.time===c.time)L[L.length-1]=c;else L.push(c)}
+  if(tools)tools.update();
   // VWAP from the 09:30 New York open, with real volume
-  if($('vwapBtn').getAttribute('aria-pressed')==='true'){let pv=0,vv=0;const m=new Map();for(const b of today){if(etMin(b.time)<570)continue;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;if(vv)m.set(ct(Math.floor(b.time/(tf*60))*tf*60),pv/vv)}
+  if(LV.vwap){let pv=0,vv=0;const m=new Map();for(const b of today){if(etMin(b.time)<570)continue;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;if(vv)m.set(ct(Math.floor(b.time/(tf*60))*tf*60),pv/vv)}
     vwapS.setData([...m].map(([time,value])=>({time,value})))}
   else vwapS.setData([]);
   drawLines();quote();clock();
@@ -206,8 +229,12 @@ function draw(full){
 }
 function setLine(k,price,color,title,style){if(lines[k]){candles.removePriceLine(lines[k]);delete lines[k]}if(price==null)return;lines[k]=candles.createPriceLine({price,color,lineWidth:k==='entry'?2:1,lineStyle:style??2,axisLabelVisible:true,title})}
 function drawLines(){
-  const on=$('orBtn').getAttribute('aria-pressed')==='true'&&ST.orHi!=null;
+  const on=LV.or&&ST.orHi!=null;
   setLine('orHi',on?ST.orHi:null,'#7f8a96','range high',1);setLine('orLo',on?ST.orLo:null,'#7f8a96','range low',1);
+  const pd=LV.pd&&ST.D&&ST.D.prev.length?ST.D.prev:null;
+  setLine('pdH',pd?Math.max(...pd.map(b=>b.high)):null,'#c9a227','prev high',3);setLine('pdL',pd?Math.min(...pd.map(b=>b.low)):null,'#c9a227','prev low',3);setLine('pdC',pd?pd[pd.length-1].close:null,'#c9a227','prev close',3);
+  const pm=LV.pm&&ST.D?ST.D.bars.filter(b=>etMin(b.time)<570):[];
+  setLine('pmH',pm.length?Math.max(...pm.map(b=>b.high)):null,'#4fc3c3','pre-mkt high',3);setLine('pmL',pm.length?Math.min(...pm.map(b=>b.low)):null,'#4fc3c3','pre-mkt low',3);
   const P=ST.pos,O=ST.order;
   setLine('entry',P?P.entry:null,'#5b9bff',P?(P.side==='BUY'?'bought':'sold'):'',0);
   setLine('stop',P?P.stop:O?O.stop:null,'#ef5b61','stop');
@@ -215,7 +242,7 @@ function drawLines(){
   setLine('order',O?O.level:null,'#ff7a2f',O?(O.side==='BUY'?'buy order':'sell order'):'',1);
 }
 function quote(){const p=price();if(p==null)return;const sp=ST.D.spread;$('qBid').textContent=lvl(p-sp/2);$('qOffer').textContent=lvl(p+sp/2);if(ST.pos)posInfo();calc()}
-function clock(){const t=nowSec();$('clock').textContent=`UK ${hhmm(t,'Europe/London')} · New York ${hhmm(t,'America/New_York')}`;
+function clock(){const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
   $('dayLbl').textContent=ST.revealed?`${ST.D.name} · ${nice(ST.D.date)}`:`${ST.D.name} · mystery day`}
 
 /* ---------- loading a day ---------- */
@@ -245,16 +272,19 @@ $('mkSel').value=LS.get('tlp-mk','us500');$('mkSel').onchange=()=>LS.set('tlp-mk
 // one step = a quarter of a minute bar. Returns false at the end of the day.
 function step(){
   const D=ST.D;if(!D||ST.i>=D.bars.length)return false;
-  ST.s++;if(ST.s>4){ST.i++;ST.s=ST.i<D.bars.length?1:0}
+  ST.s++;if(ST.s>TICKS){ST.i++;ST.s=ST.i<D.bars.length?1:0}
   if(ST.i>=D.bars.length){endOfDay();return false}
   check();return true;
 }
 function stepMinute(){const i0=ST.i;let ok=true;do{ok=step()}while(ok&&ST.i===i0);return ok}
 function play(){if(!ST.D)return;if(ST.i>=ST.D.bars.length){toast('The day is over. Load a new one.');return}ST.playing=true;$('playBtn').textContent='❚❚ Pause';tick()}
-function tick(){if(!ST.playing)return;const ms=Math.max(16,60000/(+$('speed').value)/4);const t0=performance.now();
-  const ev=evCount;const ok=step();draw(false);if(!ok){stop();return}
+function tick(){if(!ST.playing)return;
+  // one tick = one second of market time; at high speeds several ticks are done per screen frame
+  const sp=+$('speed').value,ms=Math.max(30,1000/sp),n=Math.max(1,Math.round(sp*ms/1000)),ev=evCount;let ok=true;
+  for(let k=0;k<n&&ok;k++){ok=step();if(evCount!==ev)break}
+  draw(false);if(!ok){stop();return}
   if(evCount!==ev){stop();return} // pause when an order fills or a bet closes, so you can manage it
-  ST.timer=setTimeout(tick,Math.max(0,ms-(performance.now()-t0)))}
+  ST.timer=setTimeout(tick,ms)}
 function stop(){ST.playing=false;clearTimeout(ST.timer);$('playBtn').textContent='▶ Play'}
 $('playBtn').onclick=()=>ST.playing?stop():play();
 $('speed').onchange=()=>LS.set('tlp-speed',$('speed').value);$('speed').value=LS.get('tlp-speed','60');
@@ -265,7 +295,6 @@ function ff(mins){if(!ST.D)return;stop();const ev=evCount;const end=mins==='end'
 document.querySelectorAll('[data-ff]').forEach(b=>b.onclick=()=>ff(b.dataset.ff==='end'?'end':+b.dataset.ff));
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea'))return;if(e.code==='Space'){e.preventDefault();ST.playing?stop():play()}else if(e.code==='ArrowRight'){e.preventDefault();ff(1)}});
 $('tf').querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.m===ST.tf);b.onclick=()=>{ST.tf=+b.dataset.m;LS.set('tlp-tf',ST.tf);$('tf').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw(true)}});
-for(const id of ['orBtn','vwapBtn'])$(id).onclick=()=>{const b=$(id);b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');draw(true)};
 let lastEv='';function event(m){evCount++;lastEv=m;toast(m)}
 
 /* ---------- pretend orders ---------- */
