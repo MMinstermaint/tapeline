@@ -131,6 +131,7 @@ td input{width:90px;min-height:30px;padding:3px 6px}
       <label class="f">Risk on this trade (£)<div class="in"><input id="risk" inputmode="decimal"></div></label>
       <label class="f">Stop level<div class="in"><input id="stop" inputmode="decimal" placeholder="required"><button id="pickStop" title="Click the chart to set the stop">Pick on chart</button></div></label>
       <label class="f">Target<div class="in"><select id="rr"><option value="0">None</option><option value="1">1R</option><option value="2">2R</option><option value="3" selected>3R</option><option value="lvl">Level…</option></select><input id="target" inputmode="decimal" placeholder="level" hidden></div></label>
+      <label class="f">Trailing stop<div class="in"><select id="trail"><option value="off">Off</option><option value="on">On: stop follows the price at the same distance</option></select></div></label>
       <dl class="calc" id="calc"></dl>
       <div class="go"><button class="sell" id="sellBtn">SELL</button><button class="buy" id="buyBtn">BUY</button></div>
       <div class="confirm" id="confirm" hidden></div>
@@ -139,7 +140,7 @@ td input{width:90px;min-height:30px;padding:3px 6px}
   </aside>
   <section class="card" style="grid-column:1/-1">
     <h2>Open positions <span id="posInfo" class="help"></span></h2>
-    <div style="overflow:auto"><table><thead><tr><th>Market</th><th>Side</th><th class="n">£/pt</th><th class="n">Opened at</th><th class="n">Now</th><th class="n">Stop</th><th class="n">Target</th><th class="n">P&amp;L</th><th></th></tr></thead><tbody id="posBody"></tbody></table></div>
+    <div style="overflow:auto"><table><thead><tr><th>Market</th><th>Side</th><th class="n">£/pt</th><th class="n">Opened at</th><th class="n">Now</th><th class="n">Stop · trailing</th><th class="n">Target</th><th class="n">P&amp;L</th><th></th></tr></thead><tbody id="posBody"></tbody></table></div>
   </section>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -283,11 +284,12 @@ function ticket(){
   if(!(dist>0))return {err:'The stop is at the price.'};
   if(dir==='BUY'?stop>=q.bid:stop<=q.offer)return {err:'The stop is inside the spread.'};
   const size=Math.floor(risk/dist*100)/100;
+  const trail=$('trail').value==='on'?+dist.toFixed(1):null;
   let target=null;const rr=$('rr').value;
   if(rr==='lvl'){target=num('target');if(target!=null&&(dir==='BUY'?target<=entry:target>=entry))return {err:'The target is on the wrong side of the price.'}}
   else if(+rr>0)target=+(entry+(dir==='BUY'?1:-1)*+rr*dist).toFixed(1);
   const min=m.minSize;
-  return {dir,entry,stop,dist,size,target,risk:size*dist,win:target!=null?size*Math.abs(target-entry):null,min,
+  return {trail,dir,entry,stop,dist,size,target,risk:size*dist,win:target!=null?size*Math.abs(target-entry):null,min,
     warn:min&&size<min?`Below IG's minimum stake of £${min}/pt for this market. Widen your risk or tighten the stop.`:''};
 }
 function calc(){
@@ -306,11 +308,11 @@ function ask(dir){
   if(t.dir!==dir){toast(dir==='BUY'?'For a BUY the stop must be below the price.':'For a SELL the stop must be above the price.');return}
   if(t.warn){toast(t.warn);return}
   const c=$('confirm');c.hidden=false;
-  c.innerHTML=`<b>${dir} £${t.size.toFixed(2)}/pt ${esc(shortName(ST.mkt.name))}</b> at about ${lvl(t.entry)}<br>Stop ${lvl(t.stop)} (${gbp(-t.risk,true)})${t.target!=null?` · target ${lvl(t.target)} (${gbp(t.win,true)})`:''}<br><small class="help">IG demo account</small>
+  c.innerHTML=`<b>${dir} £${t.size.toFixed(2)}/pt ${esc(shortName(ST.mkt.name))}</b> at about ${lvl(t.entry)}<br>Stop ${lvl(t.stop)} (${gbp(-t.risk,true)})${t.trail?`, trailing ${t.trail} pts behind`:''}${t.target!=null?` · target ${lvl(t.target)} (${gbp(t.win,true)})`:''}<br><small class="help">IG demo account</small>
     <div class="row"><button id="cNo">Cancel</button><button class="yes" id="cYes">Confirm ${dir}</button></div>`;
   $('cNo').onclick=()=>{c.hidden=true};
   $('cYes').onclick=async()=>{$('cYes').disabled=true;$('cYes').textContent='Sending…';
-    try{const r=await api('open',{epic:ST.epic,expiry:ST.mkt.expiry,direction:dir,size:t.size,stop:t.stop,limit:t.target});c.hidden=true;$('tMsg').innerHTML=`<span class="pos">Done: ${dir} at ${lvl(r.level)}.</span>`;toast(`${dir} filled at ${lvl(r.level)}`);$('stop').value='';calc();pollPos()}
+    try{const r=await api('open',{epic:ST.epic,expiry:ST.mkt.expiry,direction:dir,size:t.size,stop:t.stop,limit:t.target,trail:t.trail,step:ST.mkt.minStep||1});c.hidden=true;$('tMsg').innerHTML=`<span class="pos">Done: ${dir} at ${lvl(r.level)}.</span>`;toast(`${dir} filled at ${lvl(r.level)}`);$('stop').value='';calc();pollPos()}
     catch(e){c.hidden=true;$('tMsg').innerHTML='<span class="err">'+esc(e.message)+'</span>'}};
 }
 $('buyBtn').onclick=()=>ask('BUY');$('sellBtn').onclick=()=>ask('SELL');
@@ -325,20 +327,21 @@ async function pollPos(){
 function showPos(){
   const ps=ST.positions;let tot=0;
   $('posBody').innerHTML=ps.length?ps.map(p=>{tot+=p.pnl||0;const now=p.direction==='BUY'?p.bid:p.offer;return `<tr data-id="${esc(p.dealId)}"><td><a href="#" data-epic="${esc(p.epic)}">${esc(shortName(p.name))}</a></td><td class="side ${p.direction==='BUY'?'pos':'neg'}">${p.direction}</td><td class="n">${(+p.size).toFixed(2)}</td><td class="n">${lvl(p.level)}</td><td class="n">${lvl(now)}</td>
-    <td class="n"><input data-k="stop" value="${p.stop??''}" inputmode="decimal"></td><td class="n"><input data-k="limit" value="${p.limit??''}" inputmode="decimal" placeholder="none"></td>
+    <td class="n" style="white-space:nowrap"><input data-k="stop" value="${p.stop??''}" inputmode="decimal"> <input data-k="trail" value="${p.trail??''}" inputmode="decimal" placeholder="trail pts" title="Trailing distance in points. Blank = fixed stop." style="width:80px"></td><td class="n"><input data-k="limit" value="${p.limit??''}" inputmode="decimal" placeholder="none"></td>
     <td class="n ${p.pnl>0?'pos':p.pnl<0?'neg':''}">${gbp(p.pnl,true)}</td><td style="white-space:nowrap"><button data-a="save" hidden>Save</button> <button data-a="close">Close</button></td></tr>`}).join(''):'<tr><td colspan="9" class="help">No open positions.</td></tr>';
   $('posInfo').textContent=ps.length?`· total ${gbp(tot,true)}`:'';
   $('posBody').querySelectorAll('tr[data-id]').forEach(tr=>{const id=tr.dataset.id;
     tr.querySelector('[data-epic]').onclick=e=>{e.preventDefault();setMarket(e.target.dataset.epic)};
     tr.querySelectorAll('input').forEach(i=>i.oninput=()=>{tr.querySelector('[data-a=save]').hidden=false;clearTimeout(pT)});
-    tr.querySelector('[data-a=save]').onclick=()=>amend(id,parseFloat(tr.querySelector('[data-k=stop]').value),parseFloat(tr.querySelector('[data-k=limit]').value));
+    tr.querySelector('[data-a=save]').onclick=()=>amend(id,parseFloat(tr.querySelector('[data-k=stop]').value),parseFloat(tr.querySelector('[data-k=limit]').value),parseFloat(tr.querySelector('[data-k=trail]').value));
     const cb=tr.querySelector('[data-a=close]');cb.onclick=async()=>{if(cb.dataset.armed!=='1'){cb.dataset.armed='1';cb.textContent='Confirm close';cb.style.borderColor='var(--sig)';clearTimeout(pT);setTimeout(()=>{cb.dataset.armed='';cb.textContent='Close';cb.style.borderColor='';pollPos()},5000);return}
       cb.disabled=true;try{const r=await api('close',{dealId:id});toast(`Closed at ${lvl(r.level)}`)}catch(e){toast(e.message)}pollPos()}});
   drawLines();
 }
-async function amend(id,stop,limit){
+async function amend(id,stop,limit,trail){
   if(!(stop>0)){toast('Every trade needs a stop.');return}
-  try{await api('amend',{dealId:id,stop,limit:limit>0?limit:null});toast('Saved.')}catch(e){toast(e.message)}pollPos();
+  const p=ST.positions.find(x=>x.dealId===id)||{};if(trail===undefined)trail=p.trail;
+  try{await api('amend',{dealId:id,stop,limit:limit>0?limit:null,trail:trail>0?trail:null,step:p.step||(ST.mkt&&ST.mkt.minStep)||1});toast('Saved.')}catch(e){toast(e.message)}pollPos();
 }
 
 /* ---------- lines on the chart: positions, and the planned stop ---------- */

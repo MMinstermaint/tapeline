@@ -132,6 +132,7 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
       <div class="mk" id="orQuick" hidden style="margin:-2px 0 8px"><button data-q="hi">Entry at range high</button><button data-q="lo">Entry at range low</button></div>
       <label class="f">Stop level<div class="in"><input id="stop" inputmode="decimal" placeholder="required"><button id="pickStop" title="Click the chart to set the stop">Pick on chart</button></div></label>
       <label class="f">Target<div class="in"><select id="rr"><option value="0">None</option><option value="1">1R</option><option value="2">2R</option><option value="3" selected>3R</option><option value="lvl">Level…</option></select><input id="target" inputmode="decimal" placeholder="level" hidden></div></label>
+      <label class="f">Trailing stop<div class="in"><select id="trail"><option value="off">Off</option><option value="0">Trail straight away</option><option value="1">Start trailing at +1R</option><option value="2">Start trailing at +2R</option></select><input id="trailPts" inputmode="decimal" placeholder="pts behind" title="How many points the stop follows behind the best price. Blank = your stop distance." hidden></div></label>
       <dl class="calc" id="calc"></dl>
       <div class="go"><button class="sell" id="sellBtn">SELL</button><button class="buy" id="buyBtn">BUY</button></div>
       <p id="tMsg" class="help"></p>
@@ -139,7 +140,7 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
     <div class="card" id="posCard" hidden style="margin-top:12px">
       <h2 id="posTitle">Your bet</h2>
       <dl class="calc" id="posInfo" style="border:0;margin:0;padding:0"></dl>
-      <div class="mk" style="margin-top:10px"><button id="beBtn">Stop to breakeven</button><button id="closeBtn" class="pri">Close now</button></div>
+      <div class="mk" style="margin-top:10px"><button id="beBtn">Stop to breakeven</button><button id="trailBtn">Trail stop</button><button id="closeBtn" class="pri">Close now</button></div>
     </div>
   </aside>
   <section class="card" style="grid-column:1/-1">
@@ -237,7 +238,7 @@ function drawLines(){
   setLine('pmH',pm.length?Math.max(...pm.map(b=>b.high)):null,'#4fc3c3','pre-mkt high',3);setLine('pmL',pm.length?Math.min(...pm.map(b=>b.low)):null,'#4fc3c3','pre-mkt low',3);
   const P=ST.pos,O=ST.order;
   setLine('entry',P?P.entry:null,'#5b9bff',P?(P.side==='BUY'?'bought':'sold'):'',0);
-  setLine('stop',P?P.stop:O?O.stop:null,'#ef5b61','stop');
+  setLine('stop',P?P.stop:O?O.stop:null,'#ef5b61',P&&P.trail?'trailing stop':'stop');
   setLine('target',P?P.target:O?O.target:null,'#35c47a','target');
   setLine('order',O?O.level:null,'#ff7a2f',O?(O.side==='BUY'?'buy order':'sell order'):'',1);
 }
@@ -306,10 +307,13 @@ function calc(){
   const size=Math.max(0.1,Math.floor(risk/dist*10)/10);const rr=$('rr').value;
   const target=rr==='lvl'?num('target'):+rr?(side==='BUY'?entry+dist*+rr:entry-dist*+rr):null;
   $('calc').innerHTML=`<dt>Direction</dt><dd class="${side==='BUY'?'pos':'neg'}">${side==='BUY'?'Buy (long)':'Sell (short)'}</dd><dt>Stop distance</dt><dd>${dist.toFixed(1)} pts</dd><dt>Size</dt><dd>£${size.toFixed(2)} per point</dd><dt>Lose at stop</dt><dd class="neg">${gbp(-size*dist)}</dd>`+(target!=null?`<dt>Win at target</dt><dd class="pos">${gbp(size*Math.abs(target-entry))}</dd>`:'');
-  return{side,entry,size,stop,target,dist,lvlEntry};
+  const tv=$('trail').value,trail=tv==='off'?null:{start:+tv,pts:num('trailPts')||null};
+  return{side,entry,size,stop,target,dist,lvlEntry,trail};
 }
 ['risk','stop','target','entryLvl'].forEach(id=>$(id).oninput=calc);
 $('rr').onchange=()=>{$('target').hidden=$('rr').value!=='lvl';calc()};
+$('trail').value=LS.get('tlp-trail','off');$('trailPts').hidden=$('trail').value==='off';
+$('trail').onchange=()=>{$('trailPts').hidden=$('trail').value==='off';LS.set('tlp-trail',$('trail').value)};
 $('entryType').onchange=()=>{const l=$('entryType').value==='lvl';$('entryLvl').hidden=!l;$('orQuick').hidden=!l;calc()};
 $('orQuick').querySelectorAll('button').forEach(b=>b.onclick=()=>{if(ST.orHi==null)return;const hi=b.dataset.q==='hi';$('entryLvl').value=(hi?ST.orHi:ST.orLo).toFixed(1);if(num('stop')==null)$('stop').value=(hi?ST.orLo:ST.orHi).toFixed(1);calc()});
 $('pickStop').onclick=()=>{ST.pick=!ST.pick;$('pickStop').setAttribute('aria-pressed',ST.pick)};
@@ -323,11 +327,13 @@ function place(dir){
   if(c.side!==dir){$('tMsg').innerHTML=`<span class="err">A ${dir==='BUY'?'buy':'sell'} needs its stop ${dir==='BUY'?'below':'above'} the entry.</span>`;return}
   if(c.target!=null&&(dir==='BUY'?c.target<=c.entry:c.target>=c.entry)){$('tMsg').innerHTML='<span class="err">The target is on the wrong side of the entry.</span>';return}
   $('tMsg').textContent='';
-  if(c.lvlEntry!=null){const p=price();ST.order={side:dir,level:c.lvlEntry,stop:c.stop,target:c.target,size:c.size,above:c.lvlEntry>p};event(`${dir==='BUY'?'Buy':'Sell'} order waiting at ${lvl(c.lvlEntry)}`);showPos();drawLines();return}
-  open(dir,c.entry,c.size,c.stop,c.target);
+  if(c.lvlEntry!=null){const p=price();ST.order={side:dir,level:c.lvlEntry,stop:c.stop,target:c.target,size:c.size,trail:c.trail,dist:c.dist,above:c.lvlEntry>p};event(`${dir==='BUY'?'Buy':'Sell'} order waiting at ${lvl(c.lvlEntry)}`);showPos();drawLines();return}
+  open(dir,c.entry,c.size,c.stop,c.target,c.trail);
 }
-function open(side,entry,size,stop,target){
-  ST.pos={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),side,entry,size,stop,target,risk:size*Math.abs(entry-stop),at:nowSec()};
+function open(side,entry,size,stop,target,trail){
+  const dist=Math.abs(entry-stop);
+  ST.pos={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),side,entry,size,stop,stop0:stop,target,risk:size*dist,dist,at:nowSec(),best:entry,
+    trail:trail?{start:trail.start,pts:trail.pts||+dist.toFixed(1)}:null};
   event(`${side==='BUY'?'Bought':'Sold'} £${size.toFixed(2)}/pt at ${lvl(entry)}`);showPos();drawLines();
 }
 $('buyBtn').onclick=()=>place('BUY');$('sellBtn').onclick=()=>place('SELL');
@@ -335,28 +341,32 @@ $('buyBtn').onclick=()=>place('BUY');$('sellBtn').onclick=()=>place('SELL');
 function check(){
   const p=price(),sp=ST.D.spread;if(p==null)return;
   const O=ST.order;
-  if(O){const hit=O.above?p>=O.level:p<=O.level;if(hit){ST.order=null;open(O.side,O.side==='BUY'?Math.max(O.level,p)+sp/2:Math.min(O.level,p)-sp/2,O.size,O.stop,O.target)}}
+  if(O){const hit=O.above?p>=O.level:p<=O.level;if(hit){ST.order=null;open(O.side,O.side==='BUY'?Math.max(O.level,p)+sp/2:Math.min(O.level,p)-sp/2,O.size,O.stop,O.target,O.trail)}}
   const P=ST.pos;if(!P)return;
   const exitPx=P.side==='BUY'?p-sp/2:p+sp/2;
-  if(P.side==='BUY'?exitPx<=P.stop:exitPx>=P.stop)return closePos(P.stop===P.entry?'breakeven stop':'stop',P.stop);
+  // trailing stop: follows the best price (the price you could close at) by a fixed number of points, never backwards
+  if(P.trail){const L=P.side==='BUY';P.best=L?Math.max(P.best,exitPx):Math.min(P.best,exitPx);
+    if((L?P.best-P.entry:P.entry-P.best)>=P.trail.start*P.dist){const ns=Math.round((L?P.best-P.trail.pts:P.best+P.trail.pts)*10)/10;if(L?ns>P.stop:ns<P.stop){P.stop=ns;P.trailed=true;drawLines()}}}
+  if(P.side==='BUY'?exitPx<=P.stop:exitPx>=P.stop)return closePos(P.trailed?'trailing stop':P.stop===P.entry?'breakeven stop':'stop',P.stop);
   if(P.target!=null&&(P.side==='BUY'?exitPx>=P.target:exitPx<=P.target))return closePos('target',P.target);
   posInfo();
 }
 function closePos(why,at){
   const P=ST.pos;if(!P)return;const p=price(),sp=ST.D.spread;const exit=at??(P.side==='BUY'?p-sp/2:p+sp/2);
   const pt=(P.side==='BUY'?exit-P.entry:P.entry-exit),pnl=pt*P.size;
-  const t={id:P.id,sess:ST.sess,date:ST.D.date,market:ST.D.name,side:P.side,size:P.size,entry:+P.entry.toFixed(2),exit:+exit.toFixed(2),stop:P.stop,target:P.target,pts:+pt.toFixed(2),pnl:+pnl.toFixed(2),r:P.risk?+(pnl/P.risk).toFixed(2):null,in:P.at,out:nowSec(),why,note:'',saved:Date.now()};
+  const t={id:P.id,sess:ST.sess,date:ST.D.date,market:ST.D.name,side:P.side,size:P.size,entry:+P.entry.toFixed(2),exit:+exit.toFixed(2),stop:P.stop0,trail:P.trail?P.trail.pts:null,target:P.target,pts:+pt.toFixed(2),pnl:+pnl.toFixed(2),r:P.risk?+(pnl/P.risk).toFixed(2):null,in:P.at,out:nowSec(),why,note:'',saved:Date.now()};
   ST.pos=null;ST.log.push(t);renderLog();showPos();drawLines();
   api('log',{add:t}).catch(e=>toast('Couldn\'t save to the log: '+e.message));
   event(`Closed (${why}) at ${lvl(exit)}: ${pts(pt)} pts, ${gbp(pnl,true)}`);
 }
 $('closeBtn').onclick=()=>{if(ST.order&&!ST.pos){ST.order=null;showPos();drawLines();toast('Order cancelled');return}closePos('closed by you')};
+$('trailBtn').onclick=()=>{const P=ST.pos;if(!P)return;if(P.trail){P.trail=null;toast('Trailing stopped. The stop stays where it is.')}else{P.trail={start:0,pts:num('trailPts')||+P.dist.toFixed(1)};P.best=P.side==='BUY'?price()-ST.D.spread/2:price()+ST.D.spread/2;toast(`Stop now trails ${P.trail.pts} pts behind the best price`)}showPos()};
 $('beBtn').onclick=()=>{if(!ST.pos)return;ST.pos.stop=ST.pos.entry;drawLines();posInfo();toast('Stop moved to breakeven')};
 function showPos(){const P=ST.pos,O=ST.order;$('posCard').hidden=!P&&!O;
-  if(O&&!P){$('posTitle').textContent='Order waiting';$('beBtn').hidden=true;$('closeBtn').textContent='Cancel order';$('posInfo').innerHTML=`<dt>${O.side==='BUY'?'Buy':'Sell'} when price reaches</dt><dd>${lvl(O.level)}</dd><dt>Size</dt><dd>£${O.size.toFixed(2)}/pt</dd><dt>Stop</dt><dd>${lvl(O.stop)}</dd><dt>Target</dt><dd>${lvl(O.target)}</dd>`;return}
-  $('posTitle').textContent='Your bet';$('beBtn').hidden=false;$('closeBtn').textContent='Close now';posInfo()}
+  if(O&&!P){$('posTitle').textContent='Order waiting';$('beBtn').hidden=true;$('trailBtn').hidden=true;$('closeBtn').textContent='Cancel order';$('posInfo').innerHTML=`<dt>${O.side==='BUY'?'Buy':'Sell'} when price reaches</dt><dd>${lvl(O.level)}</dd><dt>Size</dt><dd>£${O.size.toFixed(2)}/pt</dd><dt>Stop</dt><dd>${lvl(O.stop)}</dd><dt>Target</dt><dd>${lvl(O.target)}</dd>`;return}
+  if(!P)return;$('posTitle').textContent='Your bet';$('beBtn').hidden=false;$('trailBtn').hidden=false;$('trailBtn').textContent=P.trail?'Stop trailing':'Trail stop';$('closeBtn').textContent='Close now';posInfo()}
 function posInfo(){const P=ST.pos;if(!P)return;const p=price(),sp=ST.D.spread,x=P.side==='BUY'?p-sp/2:p+sp/2,pt=P.side==='BUY'?x-P.entry:P.entry-x;
-  $('posInfo').innerHTML=`<dt>${P.side==='BUY'?'Bought':'Sold'}</dt><dd>£${P.size.toFixed(2)}/pt at ${lvl(P.entry)}</dd><dt>Stop</dt><dd>${lvl(P.stop)}</dd><dt>Target</dt><dd>${lvl(P.target)}</dd><dt>Now</dt><dd class="${pt>=0?'pos':'neg'}">${pts(pt)} pts · ${gbp(pt*P.size,true)}${P.risk?' · '+(pt*P.size/P.risk).toFixed(2)+'R':''}</dd>`}
+  $('posInfo').innerHTML=`<dt>${P.side==='BUY'?'Bought':'Sold'}</dt><dd>£${P.size.toFixed(2)}/pt at ${lvl(P.entry)}</dd><dt>Stop</dt><dd>${lvl(P.stop)}${P.trail?` <span class="help">trailing ${P.trail.pts} pts${P.trail.start&&!P.trailed?' from +'+P.trail.start+'R':''}</span>`:''}</dd><dt>Target</dt><dd>${lvl(P.target)}</dd><dt>Now</dt><dd class="${pt>=0?'pos':'neg'}">${pts(pt)} pts · ${gbp(pt*P.size,true)}${P.risk?' · '+(pt*P.size/P.risk).toFixed(2)+'R':''}</dd>`}
 function endOfDay(){stop();if(ST.pos)closePos('end of day');ST.order=null;showPos();drawLines();ST.revealed=true;clock();renderLog();
   const mine=ST.log.filter(t=>t.sess===ST.sess),tot=mine.reduce((a,t)=>a+t.pnl,0);
   event(`Day over: it was ${nice(ST.D.date)}. ${mine.length} trade${mine.length===1?'':'s'}, ${gbp(tot,true)}.`)}

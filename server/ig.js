@@ -130,7 +130,7 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
     const i = j.instrument || {}, d = j.dealingRules || {}, s = j.snapshot || {};
     return {
       epic, name: i.name, expiry: i.expiry, type: i.type, currency: (i.currencies || []).find(c => c.isDefault)?.code || 'GBP',
-      minSize: d.minDealSize ? d.minDealSize.value : null, minStop: d.minNormalStopOrLimitDistance ? d.minNormalStopOrLimitDistance : null,
+      minSize: d.minDealSize ? d.minDealSize.value : null, minStep: d.minStepDistance ? d.minStepDistance.value : null, minStop: d.minNormalStopOrLimitDistance ? d.minNormalStopOrLimitDistance : null,
       scale: s.scalingFactor || 1, bid: s.bid, offer: s.offer, high: s.high, low: s.low, status: s.marketStatus, updated: s.updateTime,
       hours: (i.openingHours && i.openingHours.marketTimes) || null, guaranteedStopPremium: i.limitedRiskPremium ? i.limitedRiskPremium.value : null,
     };
@@ -205,7 +205,7 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
     const { j } = await call('GET', '/positions', { version: 2 });
     return (j.positions || []).map(({ position: p, market: m }) => ({
       dealId: p.dealId, epic: m.epic, name: m.instrumentName, expiry: m.expiry, direction: p.direction, size: p.size, level: p.level,
-      stop: p.stopLevel ?? null, limit: p.limitLevel ?? null, guaranteed: !!p.controlledRisk, currency: p.currency, opened: p.createdDateUTC,
+      stop: p.stopLevel ?? null, limit: p.limitLevel ?? null, trail: p.trailingStopDistance || null, step: p.trailingStep || null, guaranteed: !!p.controlledRisk, currency: p.currency, opened: p.createdDateUTC,
       bid: m.bid, offer: m.offer, pnl: m.bid != null ? (p.direction === 'BUY' ? m.bid - p.level : p.level - m.offer) * p.size : null,
     }));
   }
@@ -220,19 +220,22 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
     INSUFFICIENT_FUNDS: 'Not enough funds in the demo account for that stake.', MARKET_CLOSED: 'The market is closed.', MARKET_CLOSED_WITH_EDITS: 'The market is closed.',
     MINIMUM_ORDER_SIZE_ERROR: 'The stake is below IG\'s minimum for this market.', ATTACHED_ORDER_LEVEL_ERROR: 'The stop or target is too close to the price.',
     STOP_DISTANCE_ERROR: 'The stop is too close to the price for IG\'s rules.', LIMIT_DISTANCE_ERROR: 'The target is too close to the price for IG\'s rules.',
-    MARKET_OFFLINE: 'IG has this market offline right now.', REJECT_SPREADBET_ORDER_ON_CFD_ACCOUNT: 'This is not a spread betting account.',
+    MARKET_OFFLINE: 'IG has this market offline right now.', TRAILING_STOP_NOT_ALLOWED: 'Trailing stops are switched off on your IG account. Turn them on in My IG, Settings, Preferences.',
+    MINIMUM_TRAILING_STOP_DISTANCE_ERROR: 'The trailing distance is too small for IG\'s rules.', TRAILING_STOP_DISTANCE_INVALID: 'The trailing distance is too small for IG\'s rules.', REJECT_SPREADBET_ORDER_ON_CFD_ACCOUNT: 'This is not a spread betting account.',
   })[r] || (r ? 'IG rejected it: ' + r : 'IG rejected it.');
 
-  async function open({ epic, direction, size, stop, limit, expiry }) {
+  async function open({ epic, direction, size, stop, limit, expiry, trail, step }) {
     if (!['BUY', 'SELL'].includes(direction)) throw new Error('bad direction');
     if (!(size > 0)) throw new Error('Enter a stake.');
     if (!(stop > 0)) throw new Error('Every trade needs a stop.');
     const body = { epic, expiry: expiry || 'DFB', direction, size: +(+size).toFixed(2), orderType: 'MARKET', currencyCode: 'GBP', forceOpen: true, guaranteedStop: false, stopLevel: +stop };
+    // trailing stop: IG wants a distance instead of a level, plus the step it moves in
+    if (trail > 0) { delete body.stopLevel; body.stopDistance = +(+trail).toFixed(1); body.trailingStop = true; body.trailingStopIncrement = step > 0 ? +step : 1; }
     if (limit > 0) body.limitLevel = +limit;
     const { j } = await call('POST', '/positions/otc', { version: 2, body });
     const c = await confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(reason(c.reason));
-    log(`IG demo: ${direction} ${size}/pt ${epic} at ${c.level}, stop ${stop}${limit ? ', target ' + limit : ''}`);
+    log(`IG demo: ${direction} ${size}/pt ${epic} at ${c.level}, stop ${stop}${trail > 0 ? ' (trailing ' + trail + ' pts)' : ''}${limit ? ', target ' + limit : ''}`);
     return { dealId: c.dealId, level: c.level, stop: c.stopLevel, limit: c.limitLevel };
   }
   async function close({ dealId }) {
@@ -244,8 +247,9 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
     log(`IG demo: closed ${p.epic} ${p.direction} ${p.size}/pt at ${c.level}`);
     return { level: c.level, profit: c.profit };
   }
-  async function amend({ dealId, stop, limit }) {
+  async function amend({ dealId, stop, limit, trail, step }) {
     const body = { stopLevel: stop > 0 ? +stop : null, limitLevel: limit > 0 ? +limit : null, trailingStop: false };
+    if (trail > 0) Object.assign(body, { trailingStop: true, trailingStopDistance: +(+trail).toFixed(1), trailingStopIncrement: step > 0 ? +step : 1 });
     const { j } = await call('PUT', '/positions/otc/' + encodeURIComponent(dealId), { version: 2, body });
     const c = await confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(reason(c.reason));
@@ -288,9 +292,9 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
       if (p === '/api/ig/transactions') return json(res, 200, { rows: await transactions(+q('from') || 0) }), true;
       if (req.method !== 'POST') return json(res, 405, { error: 'method' }), true;
       const b = await body();
-      if (p === '/api/ig/open') return json(res, 200, await open({ epic: String(b.epic || ''), direction: b.direction, size: num(b.size), stop: num(b.stop), limit: num(b.limit), expiry: b.expiry })), true;
+      if (p === '/api/ig/open') return json(res, 200, await open({ epic: String(b.epic || ''), direction: b.direction, size: num(b.size), stop: num(b.stop), limit: num(b.limit), expiry: b.expiry, trail: num(b.trail), step: num(b.step) })), true;
       if (p === '/api/ig/close') return json(res, 200, await close({ dealId: String(b.dealId || '') })), true;
-      if (p === '/api/ig/amend') return json(res, 200, await amend({ dealId: String(b.dealId || ''), stop: num(b.stop), limit: num(b.limit) })), true;
+      if (p === '/api/ig/amend') return json(res, 200, await amend({ dealId: String(b.dealId || ''), stop: num(b.stop), limit: num(b.limit), trail: num(b.trail), step: num(b.step) })), true;
       json(res, 404, { error: 'not found' });
     } catch (e) { json(res, 400, { error: e.message }); }
     return true;
