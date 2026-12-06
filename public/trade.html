@@ -222,6 +222,10 @@ function initChart(){
   chart=L.createChart(box,{autoSize:true,layout:{background:{color:'transparent'},textColor:c('--mute'),fontFamily:'Roboto Mono'},grid:{vertLines:{color:c('--line')},horzLines:{color:c('--line')}},
     rightPriceScale:{borderColor:c('--line')},timeScale:{borderColor:c('--line'),timeVisible:true,secondsVisible:false},crosshair:{mode:0}});
   candles=chart.addSeries(L.CandlestickSeries,{upColor:c('--up'),downColor:c('--down'),wickUpColor:c('--up'),wickDownColor:c('--down'),borderVisible:false,priceFormat:{type:'price',precision:1,minMove:0.1}});
+  // keep open positions' entry, stop and target (and a planned bet) on screen
+  candles.applyOptions({autoscaleInfoProvider:orig=>{const r=orig();if(!r||!r.priceRange)return r;const v=[];
+    for(const p of ST.positions.filter(p=>p.epic===ST.epic))v.push(p.level,p.stop,p.limit);if(ST.pending)v.push(ST.pending.stop,ST.pending.target);
+    const ok=v.filter(n=>n>0);if(ok.length){r.priceRange.minValue=Math.min(r.priceRange.minValue,...ok);r.priceRange.maxValue=Math.max(r.priceRange.maxValue,...ok)}return r}});
   vwapS=chart.addSeries(L.LineSeries,{color:'#b06df0',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   chart.subscribeCrosshairMove(p=>{const d=p&&p.seriesData&&p.seriesData.get(candles);$('legend').textContent=d?`O ${lvl(d.open)}  H ${lvl(d.high)}  L ${lvl(d.low)}  C ${lvl(d.close)}`:''});
   for(const id of ['risk','stopPts'])$(id).addEventListener('input',calc);
@@ -348,8 +352,8 @@ function drawLines(){
   const add=(key,price,color,title,style=0,drag=null)=>{if(!(price>0))return;lines.set(key,{line:candles.createPriceLine({price,color,lineWidth:drag?2:1,lineStyle:style,axisLabelVisible:true,title}),price,drag})};
   for(const p of ST.positions.filter(p=>p.epic===ST.epic)){
     add(p.dealId+':e',p.level,'#9aa0a6',`${p.direction} £${(+p.size).toFixed(2)}`);
-    add(p.dealId+':s',p.stop,'#ef5b61','Stop',0,{id:p.dealId,k:'stop',p});
-    add(p.dealId+':l',p.limit,'#35c47a','Target',0,{id:p.dealId,k:'limit',p});
+    add(p.dealId+':s',p.stop,'#ef5b61','Stop ↕',0,{id:p.dealId,k:'stop',p});
+    add(p.dealId+':l',p.limit,'#35c47a','Target ↕',0,{id:p.dealId,k:'limit',p});
   }
   const t=ST.pending;if(t){add('plan:s',t.stop,'#ef5b61','Planned stop',2);if(t.target!=null)add('plan:t',t.target,'#35c47a','Planned target',2)}
 }

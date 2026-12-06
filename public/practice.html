@@ -194,8 +194,12 @@ function initChart(){
   const c=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.appendChild(e);const r=getComputedStyle(e).color;e.remove();return r}; // resolves light-dark() colours, which the chart can't read
   chart=L.createChart(box,{autoSize:true,layout:{background:{color:'transparent'},textColor:c('--mute'),fontFamily:'Roboto Mono'},grid:{vertLines:{color:c('--line')},horzLines:{color:c('--line')}},
     rightPriceScale:{borderColor:c('--line')},crosshair:{mode:0},localization:{timeFormatter:t=>new Date(t*1000).toISOString().slice(11,16)},
-    timeScale:{borderColor:c('--line'),timeVisible:true,secondsVisible:false,rightOffset:12,tickMarkFormatter:t=>new Date(t*1000).toISOString().slice(11,16)}});
+    timeScale:{borderColor:c('--line'),timeVisible:true,secondsVisible:false,rightOffset:25,tickMarkFormatter:t=>new Date(t*1000).toISOString().slice(11,16)}});
   candles=chart.addSeries(L.CandlestickSeries,{upColor:c('--up'),downColor:c('--down'),wickUpColor:c('--up'),wickDownColor:c('--down'),borderVisible:false,priceFormat:{type:'price',precision:1,minMove:0.1}});
+  // keep your entry, stop and target on screen: the price scale stretches to include them
+  candles.applyOptions({autoscaleInfoProvider:orig=>{const r=orig();if(!r||!r.priceRange)return r;const T=ST.pos||ST.order,c=!T&&ST.preview?calc(ST.preview):null,x=[];
+    if(T)x.push(T.entry??T.level,T.stop,T.target);if(c)x.push(c.stop,c.target);const v=x.filter(n=>n!=null&&isFinite(n));
+    if(v.length){r.priceRange.minValue=Math.min(r.priceRange.minValue,...v);r.priceRange.maxValue=Math.max(r.priceRange.maxValue,...v)}return r}});
   vwapS=chart.addSeries(L.LineSeries,{color:'#b06df0',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   chart.subscribeCrosshairMove(p=>{const d=p&&p.seriesData&&p.seriesData.get(candles);$('legend').textContent=d?`O ${lvl(d.open)}  H ${lvl(d.high)}  L ${lvl(d.low)}  C ${lvl(d.close)}`:''});
   tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlp-ind',getBars:()=>ST.drawn,getStake:()=>ST.pos?ST.pos.size:(calc('BUY')||{}).size||null,
@@ -240,7 +244,7 @@ function draw(full){
   drawLines();quote();clock();zones();
   if(full)chart.timeScale().scrollToRealTime();
 }
-function setLine(k,price,color,title,style){if(lines[k]){candles.removePriceLine(lines[k]);delete lines[k]}if(price==null)return;lines[k]=candles.createPriceLine({price,color,lineWidth:k==='entry'?2:1,lineStyle:style??2,axisLabelVisible:true,title})}
+function setLine(k,price,color,title,style){if(lines[k]){candles.removePriceLine(lines[k]);delete lines[k]}if(price==null)return;lines[k]=candles.createPriceLine({price,color,lineWidth:k==='entry'||k==='stop'||k==='target'||k==='order'?2:1,lineStyle:style??2,axisLabelVisible:true,title})}
 function drawLines(){
   const on=LV.or&&ST.orHi!=null;
   setLine('orHi',on?ST.orHi:null,'#7f8a96','range high',1);setLine('orLo',on?ST.orLo:null,'#7f8a96','range low',1);
@@ -250,9 +254,9 @@ function drawLines(){
   setLine('pmH',pm.length?Math.max(...pm.map(b=>b.high)):null,'#4fc3c3','pre-mkt high',3);setLine('pmL',pm.length?Math.min(...pm.map(b=>b.low)):null,'#4fc3c3','pre-mkt low',3);
   const P=ST.pos,O=ST.order;
   setLine('entry',P?P.entry:null,'#5b9bff',P?(P.side==='BUY'?'bought':'sold'):'',0);
-  setLine('stop',P?P.stop:O?O.stop:null,'#ef5b61',P&&P.trail?'trailing stop':'stop');
-  setLine('target',P?P.target:O?O.target:null,'#35c47a','target');
-  setLine('order',O?O.level:null,'#ff7a2f',O?(O.side==='BUY'?'buy order':'sell order'):'',1);
+  setLine('stop',P?P.stop:O?O.stop:null,'#ef5b61',(P&&P.trail?'trailing stop':'stop')+' ↕');
+  setLine('target',P?P.target:O?O.target:null,'#35c47a','target ↕');
+  setLine('order',O?O.level:null,'#ff7a2f',O?(O.side==='BUY'?'buy order ↕':'sell order ↕'):'',1);
 }
 function quote(){const p=price();if(p==null)return;const sp=ST.D.spread;$('qBid').textContent=lvl(p-sp/2);$('qOffer').textContent=lvl(p+sp/2);if(ST.pos)posInfo();subs();zones()}
 function clock(){const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
@@ -310,7 +314,9 @@ $('tf').querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',+b.
 let lastEv='';function event(m){evCount++;lastEv=m;toast(m)}
 
 /* ---------- green / red zones on the chart, and dragging the stop and target ---------- */
-function zones(){
+// drawn on the next frame, after the chart has re-scaled
+let zRaf=0;function zones(){if(!zRaf)zRaf=requestAnimationFrame(()=>requestAnimationFrame(()=>{zRaf=0;zonesNow()}));clearTimeout(zones.t);zones.t=setTimeout(zonesNow,250)}
+function zonesNow(){
   const el=ST.zEl;if(!el||!chart||!ST.D){if(el)el.innerHTML='';return}
   const P=ST.pos,O=ST.order,c=P?null:O?null:ST.preview?calc(ST.preview):null;
   const z=P?{e:P.entry,s:P.stop,t:P.target,at:P.at}:O?{e:O.level,s:O.stop,t:O.target,at:nowSec()}:c?{e:c.entry,s:c.stop,t:c.target,at:nowSec()}:null;
@@ -325,16 +331,17 @@ function zoneInit(box){
   chart.timeScale().subscribeVisibleLogicalRangeChange(zones);new ResizeObserver(zones).observe(box);
   // drag the stop or target line of an open bet or a waiting order
   let drag=null;const Y=e=>e.clientY-box.getBoundingClientRect().top;
-  const near=y=>{const T=ST.pos||ST.order;if(!T)return null;for(const k of ['stop','target']){const v=T[k];if(v==null)continue;const c=candles.priceToCoordinate(v);if(c!=null&&Math.abs(c-y)<7)return k}return null};
+  const near=y=>{const T=ST.pos||ST.order;if(!T)return null;for(const k of ST.pos?['stop','target']:['level','stop','target']){const v=T[k];if(v==null)continue;const c=candles.priceToCoordinate(v);if(c!=null&&Math.abs(c-y)<7)return k}return null};
   box.addEventListener('mousemove',e=>{if(drag){const px=candles.coordinateToPrice(Y(e));if(px==null)return;const T=ST.pos||ST.order;if(!T){drag=null;return}
       const L=T.side==='BUY',ref=ST.pos?T.entry:T.level,v=Math.round(px*10)/10;
+      if(drag==='level'){const d=v-T.level;T.level=v;T.stop=+(T.stop+d).toFixed(1);if(T.target!=null)T.target=+(T.target+d).toFixed(1);T.above=v>price();drawLines();zones();showPos();return}
       const lim=ST.pos?price():ref;
       if(drag==='stop'&&(L?v<lim:v>lim))T.stop=v;
       if(drag==='target'&&(L?v>lim:v<lim))T.target=v;
       drawLines();zones();if(ST.pos)posInfo();else showPos();return}
     box.style.cursor=near(Y(e))?'ns-resize':''},true);
   box.addEventListener('mousedown',e=>{if(e.button||e.shiftKey||e.altKey)return;const k=near(Y(e));if(!k)return;e.preventDefault();e.stopPropagation();drag=k;stop();chart.applyOptions({handleScroll:false,handleScale:false})},true);
-  window.addEventListener('mouseup',()=>{if(!drag)return;const T=ST.pos||ST.order;drag=null;chart.applyOptions({handleScroll:true,handleScale:true});if(T)toast(`Stop ${lvl(T.stop)}${T.target!=null?' · target '+lvl(T.target):''}`)});
+  window.addEventListener('mouseup',()=>{if(!drag)return;const T=ST.pos||ST.order;drag=null;chart.applyOptions({handleScroll:true,handleScale:true});if(T)toast(`${ST.order&&!ST.pos?'Order at '+lvl(T.level)+' · ':''}Stop ${lvl(T.stop)}${T.target!=null?' · target '+lvl(T.target):''}`)});
 }
 
 /* ---------- pretend orders ---------- */
