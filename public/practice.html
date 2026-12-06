@@ -87,6 +87,14 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
 .indpop label{display:flex;align-items:center;gap:7px;padding:4px 2px;cursor:pointer}
 .indpop i{display:inline-block;width:14px;height:3px;border-radius:2px}.indpop i.pn{background:var(--mute);height:8px;width:3px;margin:0 5px}
 .indpop hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+.zones{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.zones .zg{position:absolute;background:color-mix(in srgb,var(--up) 18%,transparent);border-top:1px solid var(--up);border-bottom:1px solid var(--up)}
+.zones .zr{position:absolute;background:color-mix(in srgb,var(--down) 18%,transparent);border-top:1px solid var(--down);border-bottom:1px solid var(--down)}
+.tk2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.tk2 input{width:100%}
+.seg button{flex:1;min-height:32px;padding:4px 6px}
+.go.big button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:62px;gap:2px}
+.go.big small{font-size:11.5px;font-weight:500;opacity:.92}
+details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}details#more summary{cursor:pointer;color:var(--mute);font-size:13px;margin-bottom:8px}
 #clock{position:absolute;right:70px;top:8px;z-index:3;font:12px "Roboto Mono",monospace;color:var(--mute);pointer-events:none}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
 .stats div{border:1px solid var(--line);border-radius:8px;padding:7px 10px}
@@ -121,20 +129,24 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
       <span class="grow"></span>
       <button id="revealBtn">Reveal date</button>
     </div>
-    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500 / Dow ETFs converted to IG points, so they track IG's US 500 and Wall Street very closely but not to the point. Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points.</p>
+    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500 / Dow ETFs converted to IG points, so they track IG's US 500 and Wall Street very closely but not to the point. Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it.</p>
   </div>
   <aside>
     <div class="card">
       <h2 id="mName">US 500 <span class="help">pretend bet</span></h2>
       <div class="quote"><div><small>Sell</small><b id="qBid" class="neg">–</b></div><div><small>Buy</small><b id="qOffer" class="pos">–</b></div></div>
-      <label class="f">Risk on this trade (£)<div class="in"><input id="risk" inputmode="decimal"></div></label>
-      <label class="f">Enter<div class="in"><select id="entryType"><option value="mkt">Now, at the price</option><option value="lvl">When price reaches…</option></select><input id="entryLvl" inputmode="decimal" placeholder="level" hidden></div></label>
-      <div class="mk" id="orQuick" hidden style="margin:-2px 0 8px"><button data-q="hi">Entry at range high</button><button data-q="lo">Entry at range low</button></div>
-      <label class="f">Stop level<div class="in"><input id="stop" inputmode="decimal" placeholder="required"><button id="pickStop" title="Click the chart to set the stop">Pick on chart</button></div></label>
-      <label class="f">Target<div class="in"><select id="rr"><option value="0">None</option><option value="1">1R</option><option value="2">2R</option><option value="3" selected>3R</option><option value="lvl">Level…</option></select><input id="target" inputmode="decimal" placeholder="level" hidden></div></label>
-      <label class="f">Trailing stop<div class="in"><select id="trail"><option value="off">Off</option><option value="0">Trail straight away</option><option value="1">Start trailing at +1R</option><option value="2">Start trailing at +2R</option></select><input id="trailPts" inputmode="decimal" placeholder="pts behind" title="How many points the stop follows behind the best price. Blank = your stop distance." hidden></div></label>
-      <dl class="calc" id="calc"></dl>
-      <div class="go"><button class="sell" id="sellBtn">SELL</button><button class="buy" id="buyBtn">BUY</button></div>
+      <div class="tk2">
+        <label class="f">Risk (£)<input id="risk" inputmode="decimal"></label>
+        <label class="f">Stop (points away)<input id="stopPts" inputmode="decimal"></label>
+      </div>
+      <div class="f">Target<div class="mk seg" id="rrSeg"><button data-r="0">None</button><button data-r="1">1R</button><button data-r="1.5">1.5R</button><button data-r="2">2R</button><button data-r="3">3R</button></div></div>
+      <div class="go big"><button class="sell" id="sellBtn"><b>SELL</b><small id="sellSub"></small></button><button class="buy" id="buyBtn"><b>BUY</b><small id="buySub"></small></button></div>
+      <p class="help" style="margin-top:6px">Hover a button to see the stop (red) and target (green) on the chart. After you're in, drag the lines to move them.</p>
+      <details id="more"><summary>More options</summary>
+        <label class="f">Trailing stop<div class="in"><select id="trail"><option value="off">Off</option><option value="0">Trail straight away</option><option value="1">Start trailing at +1R</option><option value="2">Start trailing at +2R</option></select></div></label>
+        <label class="f">Enter at a level instead (breakout or pullback)<div class="in"><input id="entryLvl" inputmode="decimal" placeholder="blank = enter now"><button id="lvlClear" title="Enter now instead">×</button></div></label>
+        <div class="mk" id="orQuick" style="margin:-2px 0 8px"><button data-q="hi">Range high</button><button data-q="lo">Range low</button></div>
+      </details>
       <p id="tMsg" class="help"></p>
     </div>
     <div class="card" id="posCard" hidden style="margin-top:12px">
@@ -186,10 +198,10 @@ function initChart(){
   candles=chart.addSeries(L.CandlestickSeries,{upColor:c('--up'),downColor:c('--down'),wickUpColor:c('--up'),wickDownColor:c('--down'),borderVisible:false,priceFormat:{type:'price',precision:1,minMove:0.1}});
   vwapS=chart.addSeries(L.LineSeries,{color:'#b06df0',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   chart.subscribeCrosshairMove(p=>{const d=p&&p.seriesData&&p.seriesData.get(candles);$('legend').textContent=d?`O ${lvl(d.open)}  H ${lvl(d.high)}  L ${lvl(d.low)}  C ${lvl(d.close)}`:''});
-  tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlp-ind',getBars:()=>ST.drawn,getStake:()=>ST.pos?ST.pos.size:(calc()||{}).size||null,
+  tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlp-ind',getBars:()=>ST.drawn,getStake:()=>ST.pos?ST.pos.size:(calc('BUY')||{}).size||null,
     extraMenu:'<hr>'+[['vwap','VWAP'],['or','Opening range (first 15 min)'],['pd','Previous day high / low / close'],['pm','Pre-market high / low']].map(([k,n])=>`<label><input type="checkbox" data-lv="${k}" ${LV[k]?'checked':''}> <i class="pn"></i>${n}</label>`).join(''),
     onMenu:pop=>pop.querySelectorAll('[data-lv]').forEach(c=>c.onchange=()=>{LV[c.dataset.lv]=c.checked;LS.set('tlp-lv',LV);draw(true)})});
-  chart.subscribeClick(p=>{if(!ST.pick||!p.point)return;const px=candles.coordinateToPrice(p.point.y);if(px==null)return;$('stop').value=(+px).toFixed(1);ST.pick=false;$('pickStop').setAttribute('aria-pressed','false');calc()});
+  zoneInit(box);
 }
 // chart time = UK wall clock, so the axis reads UK time
 const ct=s=>ukSec(s);
@@ -225,7 +237,7 @@ function draw(full){
   if(LV.vwap){let pv=0,vv=0;const m=new Map();for(const b of today){if(etMin(b.time)<570)continue;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;if(vv)m.set(ct(Math.floor(b.time/(tf*60))*tf*60),pv/vv)}
     vwapS.setData([...m].map(([time,value])=>({time,value})))}
   else vwapS.setData([]);
-  drawLines();quote();clock();
+  drawLines();quote();clock();zones();
   if(full)chart.timeScale().scrollToRealTime();
 }
 function setLine(k,price,color,title,style){if(lines[k]){candles.removePriceLine(lines[k]);delete lines[k]}if(price==null)return;lines[k]=candles.createPriceLine({price,color,lineWidth:k==='entry'?2:1,lineStyle:style??2,axisLabelVisible:true,title})}
@@ -242,7 +254,7 @@ function drawLines(){
   setLine('target',P?P.target:O?O.target:null,'#35c47a','target');
   setLine('order',O?O.level:null,'#ff7a2f',O?(O.side==='BUY'?'buy order':'sell order'):'',1);
 }
-function quote(){const p=price();if(p==null)return;const sp=ST.D.spread;$('qBid').textContent=lvl(p-sp/2);$('qOffer').textContent=lvl(p+sp/2);if(ST.pos)posInfo();calc()}
+function quote(){const p=price();if(p==null)return;const sp=ST.D.spread;$('qBid').textContent=lvl(p-sp/2);$('qOffer').textContent=lvl(p+sp/2);if(ST.pos)posInfo();subs();zones()}
 function clock(){const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
   $('dayLbl').textContent=ST.revealed?`${ST.D.name} · ${nice(ST.D.date)}`:`${ST.D.name} · mystery day`}
 
@@ -260,7 +272,6 @@ async function loadDay(date){
     ST.orHi=r.length?Math.max(...r.map(b=>b.high)):null;ST.orLo=r.length?Math.min(...r.map(b=>b.low)):null;
     $('mName').innerHTML=esc(D.name)+' <span class="help">pretend bet</span>';
     if(!chart)initChart();
-    $('orQuick').hidden=$('entryType').value!=='lvl';
     draw(true);toast('Paused after the first 15 minute candle. Press Play when ready.');
   }catch(e){toast(e.message)}finally{$('newBtn').disabled=false}
 }
@@ -298,35 +309,62 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textar
 $('tf').querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.m===ST.tf);b.onclick=()=>{ST.tf=+b.dataset.m;LS.set('tlp-tf',ST.tf);$('tf').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw(true)}});
 let lastEv='';function event(m){evCount++;lastEv=m;toast(m)}
 
-/* ---------- pretend orders ---------- */
-function calc(){
-  const p=price(),sp=ST.D?ST.D.spread:0,risk=num('risk'),stop=num('stop');const lvlEntry=$('entryType').value==='lvl'?num('entryLvl'):null;
-  if(p==null||stop==null||!risk){$('calc').innerHTML='<dt>Size</dt><dd>enter risk and stop</dd>';return null}
-  const side=lvlEntry!=null?(stop<lvlEntry?'BUY':'SELL'):(stop<p?'BUY':'SELL');
-  const ref=lvlEntry!=null?lvlEntry:p,entry=side==='BUY'?ref+sp/2:ref-sp/2;const dist=Math.abs(entry-stop);if(!(dist>0)){$('calc').innerHTML='<dt>Size</dt><dd>stop is at the entry</dd>';return null}
-  const size=Math.max(0.1,Math.floor(risk/dist*10)/10);const rr=$('rr').value;
-  const target=rr==='lvl'?num('target'):+rr?(side==='BUY'?entry+dist*+rr:entry-dist*+rr):null;
-  $('calc').innerHTML=`<dt>Direction</dt><dd class="${side==='BUY'?'pos':'neg'}">${side==='BUY'?'Buy (long)':'Sell (short)'}</dd><dt>Stop distance</dt><dd>${dist.toFixed(1)} pts</dd><dt>Size</dt><dd>£${size.toFixed(2)} per point</dd><dt>Lose at stop</dt><dd class="neg">${gbp(-size*dist)}</dd>`+(target!=null?`<dt>Win at target</dt><dd class="pos">${gbp(size*Math.abs(target-entry))}</dd>`:'');
-  const tv=$('trail').value,trail=tv==='off'?null:{start:+tv,pts:num('trailPts')||null};
-  return{side,entry,size,stop,target,dist,lvlEntry,trail};
+/* ---------- green / red zones on the chart, and dragging the stop and target ---------- */
+function zones(){
+  const el=ST.zEl;if(!el||!chart||!ST.D){if(el)el.innerHTML='';return}
+  const P=ST.pos,O=ST.order,c=P?null:O?null:ST.preview?calc(ST.preview):null;
+  const z=P?{e:P.entry,s:P.stop,t:P.target,at:P.at}:O?{e:O.level,s:O.stop,t:O.target,at:nowSec()}:c?{e:c.entry,s:c.stop,t:c.target,at:nowSec()}:null;
+  if(!z){el.innerHTML='';return}
+  const tf=ST.tf*60,ts=chart.timeScale(),lastT=ST.drawn&&ST.drawn.length?ST.drawn[ST.drawn.length-1].time:null,x0=ts.timeToCoordinate(ct(Math.floor(z.at/tf)*tf))??(lastT!=null?ts.timeToCoordinate(lastT):null),W=el.clientWidth-62,X=Math.max(0,x0??0);
+  const y=v=>v==null?null:candles.priceToCoordinate(v),ye=y(z.e),ys=y(z.s),yt=y(z.t);if(ye==null)return;
+  const box=(a,b,cls)=>a==null||b==null?'':`<div class="${cls}" style="left:${X}px;width:${Math.max(0,W-X)}px;top:${Math.min(a,b)}px;height:${Math.abs(b-a)}px"></div>`;
+  el.innerHTML=box(ye,ys,'zr')+box(ye,yt,'zg');
 }
-['risk','stop','target','entryLvl'].forEach(id=>$(id).oninput=calc);
-$('rr').onchange=()=>{$('target').hidden=$('rr').value!=='lvl';calc()};
-$('trail').value=LS.get('tlp-trail','off');$('trailPts').hidden=$('trail').value==='off';
-$('trail').onchange=()=>{$('trailPts').hidden=$('trail').value==='off';LS.set('tlp-trail',$('trail').value)};
-$('entryType').onchange=()=>{const l=$('entryType').value==='lvl';$('entryLvl').hidden=!l;$('orQuick').hidden=!l;calc()};
-$('orQuick').querySelectorAll('button').forEach(b=>b.onclick=()=>{if(ST.orHi==null)return;const hi=b.dataset.q==='hi';$('entryLvl').value=(hi?ST.orHi:ST.orLo).toFixed(1);if(num('stop')==null)$('stop').value=(hi?ST.orLo:ST.orHi).toFixed(1);calc()});
-$('pickStop').onclick=()=>{ST.pick=!ST.pick;$('pickStop').setAttribute('aria-pressed',ST.pick)};
+function zoneInit(box){
+  ST.zEl=document.createElement('div');ST.zEl.className='zones';box.appendChild(ST.zEl);
+  chart.timeScale().subscribeVisibleLogicalRangeChange(zones);new ResizeObserver(zones).observe(box);
+  // drag the stop or target line of an open bet or a waiting order
+  let drag=null;const Y=e=>e.clientY-box.getBoundingClientRect().top;
+  const near=y=>{const T=ST.pos||ST.order;if(!T)return null;for(const k of ['stop','target']){const v=T[k];if(v==null)continue;const c=candles.priceToCoordinate(v);if(c!=null&&Math.abs(c-y)<7)return k}return null};
+  box.addEventListener('mousemove',e=>{if(drag){const px=candles.coordinateToPrice(Y(e));if(px==null)return;const T=ST.pos||ST.order;if(!T){drag=null;return}
+      const L=T.side==='BUY',ref=ST.pos?T.entry:T.level,v=Math.round(px*10)/10;
+      const lim=ST.pos?price():ref;
+      if(drag==='stop'&&(L?v<lim:v>lim))T.stop=v;
+      if(drag==='target'&&(L?v>lim:v<lim))T.target=v;
+      drawLines();zones();if(ST.pos)posInfo();else showPos();return}
+    box.style.cursor=near(Y(e))?'ns-resize':''},true);
+  box.addEventListener('mousedown',e=>{if(e.button||e.shiftKey||e.altKey)return;const k=near(Y(e));if(!k)return;e.preventDefault();e.stopPropagation();drag=k;stop();chart.applyOptions({handleScroll:false,handleScale:false})},true);
+  window.addEventListener('mouseup',()=>{if(!drag)return;const T=ST.pos||ST.order;drag=null;chart.applyOptions({handleScroll:true,handleScale:true});if(T)toast(`Stop ${lvl(T.stop)}${T.target!=null?' · target '+lvl(T.target):''}`)});
+}
+
+/* ---------- pretend orders ---------- */
+// everything for a bet in one direction: entry, stop, target and £ per point from your risk and stop distance
+function calc(dir){
+  const p=price(),sp=ST.D?ST.D.spread:0,risk=num('risk'),dist=num('stopPts'),lv=num('entryLvl');
+  if(p==null||!(risk>0)||!(dist>0))return null;
+  const L=dir==='BUY',ref=lv!=null?lv:p,entry=L?ref+sp/2:ref-sp/2,stop=+(L?entry-dist:entry+dist).toFixed(1);
+  const size=Math.max(0.1,Math.floor(risk/dist*10)/10),rr=ST.rr,target=rr?+(L?entry+dist*rr:entry-dist*rr).toFixed(1):null;
+  const tv=$('trail').value,trail=tv==='off'?null:{start:+tv,pts:dist};
+  return{side:dir,entry,size,stop,target,dist,lvlEntry:lv,trail};
+}
+function subs(){for(const d of ['BUY','SELL']){const c=calc(d),el=$(d==='BUY'?'buySub':'sellSub');el.textContent=c?`£${c.size.toFixed(2)}/pt · risk ${gbp(c.size*c.dist)}${c.lvlEntry!=null?' · at '+lvl(c.lvlEntry):''}`:'set risk and stop'}}
+ST.rr=LS.get('tlp-rr',3);
+$('rrSeg').querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.r===ST.rr);b.onclick=()=>{ST.rr=+b.dataset.r;LS.set('tlp-rr',ST.rr);$('rrSeg').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));subs();zones()}});
+$('stopPts').value=LS.get('tlp-stoppts',5);$('stopPts').addEventListener('change',()=>LS.set('tlp-stoppts',num('stopPts')));
+['risk','stopPts','entryLvl'].forEach(id=>$(id).addEventListener('input',()=>{subs();zones()}));
+$('trail').value=LS.get('tlp-trail','off');$('trail').onchange=()=>LS.set('tlp-trail',$('trail').value);
+$('lvlClear').onclick=()=>{$('entryLvl').value='';subs()};
+$('orQuick').querySelectorAll('button').forEach(b=>b.onclick=()=>{if(ST.orHi==null)return;$('entryLvl').value=(b.dataset.q==='hi'?ST.orHi:ST.orLo).toFixed(1);subs()});
+// hovering a button previews that bet on the chart
+for(const [id,d] of [['buyBtn','BUY'],['sellBtn','SELL']]){$(id).addEventListener('mouseenter',()=>{ST.preview=d;zones()});$(id).addEventListener('mouseleave',()=>{ST.preview=null;zones()})}
 {const st=LS.get('tl-stake',{});const bal=parseFloat(st.bal),pct=parseFloat(st.pct),g=parseFloat(st.gbp);$('risk').value=LS.get('tlp-risk',null)??(st.mode==='gbp'&&g>0?g:bal>0&&pct>0?+(bal*pct/100).toFixed(2):50)}
 $('risk').addEventListener('change',()=>LS.set('tlp-risk',num('risk')));
 
 function place(dir){
   if(!ST.D){toast('Load a day first');return}if(ST.i>=ST.D.bars.length){toast('The day is over.');return}
   if(ST.pos||ST.order){toast('You already have a bet or an order. Close or cancel it first.');return}
-  const c=calc();if(!c){$('tMsg').innerHTML='<span class="err">Enter your risk and a stop level.</span>';return}
-  if(c.side!==dir){$('tMsg').innerHTML=`<span class="err">A ${dir==='BUY'?'buy':'sell'} needs its stop ${dir==='BUY'?'below':'above'} the entry.</span>`;return}
-  if(c.target!=null&&(dir==='BUY'?c.target<=c.entry:c.target>=c.entry)){$('tMsg').innerHTML='<span class="err">The target is on the wrong side of the entry.</span>';return}
-  $('tMsg').textContent='';
+  const c=calc(dir);if(!c){$('tMsg').innerHTML='<span class="err">Enter your risk (£) and how many points away the stop goes.</span>';return}
+  $('tMsg').textContent='';ST.preview=null;
   if(c.lvlEntry!=null){const p=price();ST.order={side:dir,level:c.lvlEntry,stop:c.stop,target:c.target,size:c.size,trail:c.trail,dist:c.dist,above:c.lvlEntry>p};event(`${dir==='BUY'?'Buy':'Sell'} order waiting at ${lvl(c.lvlEntry)}`);showPos();drawLines();return}
   open(dir,c.entry,c.size,c.stop,c.target,c.trail);
 }
@@ -362,7 +400,7 @@ function closePos(why,at){
 $('closeBtn').onclick=()=>{if(ST.order&&!ST.pos){ST.order=null;showPos();drawLines();toast('Order cancelled');return}closePos('closed by you')};
 $('trailBtn').onclick=()=>{const P=ST.pos;if(!P)return;if(P.trail){P.trail=null;toast('Trailing stopped. The stop stays where it is.')}else{P.trail={start:0,pts:num('trailPts')||+P.dist.toFixed(1)};P.best=P.side==='BUY'?price()-ST.D.spread/2:price()+ST.D.spread/2;toast(`Stop now trails ${P.trail.pts} pts behind the best price`)}showPos()};
 $('beBtn').onclick=()=>{if(!ST.pos)return;ST.pos.stop=ST.pos.entry;drawLines();posInfo();toast('Stop moved to breakeven')};
-function showPos(){const P=ST.pos,O=ST.order;$('posCard').hidden=!P&&!O;
+function showPos(){zones();const P=ST.pos,O=ST.order;$('posCard').hidden=!P&&!O;
   if(O&&!P){$('posTitle').textContent='Order waiting';$('beBtn').hidden=true;$('trailBtn').hidden=true;$('closeBtn').textContent='Cancel order';$('posInfo').innerHTML=`<dt>${O.side==='BUY'?'Buy':'Sell'} when price reaches</dt><dd>${lvl(O.level)}</dd><dt>Size</dt><dd>£${O.size.toFixed(2)}/pt</dd><dt>Stop</dt><dd>${lvl(O.stop)}</dd><dt>Target</dt><dd>${lvl(O.target)}</dd>`;return}
   if(!P)return;$('posTitle').textContent='Your bet';$('beBtn').hidden=false;$('trailBtn').hidden=false;$('trailBtn').textContent=P.trail?'Stop trailing':'Trail stop';$('closeBtn').textContent='Close now';posInfo()}
 function posInfo(){const P=ST.pos;if(!P)return;const p=price(),sp=ST.D.spread,x=P.side==='BUY'?p-sp/2:p+sp/2,pt=P.side==='BUY'?x-P.entry:P.entry-x;

@@ -50,6 +50,10 @@ main{display:grid;grid-template-columns:1fr 330px;gap:12px;padding-block:12px 40
 .indpop label{display:flex;align-items:center;gap:7px;padding:4px 2px;cursor:pointer}
 .indpop i{display:inline-block;width:14px;height:3px;border-radius:2px}.indpop i.pn{background:var(--mute);height:8px;width:3px;margin:0 5px}
 .indpop hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+.tk2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.tk2 input{width:100%}
+.seg button{flex:1;min-height:32px;padding:4px 6px}
+.go.big button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:62px;gap:2px}
+.go.big small{font-size:11.5px;font-weight:500;opacity:.92}
 #chart .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute);padding:20px;text-align:center}
 #legend{position:absolute;left:10px;top:8px;z-index:3;font:12px "Roboto Mono",monospace;color:var(--mute);pointer-events:none}
 .quote{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
@@ -128,12 +132,14 @@ td input{width:90px;min-height:30px;padding:3px 6px}
       <h2 id="mName">–</h2>
       <div class="quote"><div><small>Sell</small><b id="qBid" class="neg">–</b></div><div><small>Buy</small><b id="qOffer" class="pos">–</b></div></div>
       <p id="qInfo" class="help" style="margin:-4px 0 10px"></p>
-      <label class="f">Risk on this trade (£)<div class="in"><input id="risk" inputmode="decimal"></div></label>
-      <label class="f">Stop level<div class="in"><input id="stop" inputmode="decimal" placeholder="required"><button id="pickStop" title="Click the chart to set the stop">Pick on chart</button></div></label>
-      <label class="f">Target<div class="in"><select id="rr"><option value="0">None</option><option value="1">1R</option><option value="2">2R</option><option value="3" selected>3R</option><option value="lvl">Level…</option></select><input id="target" inputmode="decimal" placeholder="level" hidden></div></label>
+      <div class="tk2">
+        <label class="f">Risk (£)<input id="risk" inputmode="decimal"></label>
+        <label class="f">Stop (points away)<input id="stopPts" inputmode="decimal"></label>
+      </div>
+      <div class="f">Target<div class="mk seg" id="rrSeg"><button data-r="0">None</button><button data-r="1">1R</button><button data-r="1.5">1.5R</button><button data-r="2">2R</button><button data-r="3">3R</button></div></div>
       <label class="f">Trailing stop<div class="in"><select id="trail"><option value="off">Off</option><option value="on">On: stop follows the price at the same distance</option></select></div></label>
-      <dl class="calc" id="calc"></dl>
-      <div class="go"><button class="sell" id="sellBtn">SELL</button><button class="buy" id="buyBtn">BUY</button></div>
+      <div class="go big"><button class="sell" id="sellBtn"><b>SELL</b><small id="sellSub"></small></button><button class="buy" id="buyBtn"><b>BUY</b><small id="buySub"></small></button></div>
+      <p class="help" style="margin-top:6px">Hover a button to see its stop and target on the chart. You confirm before anything is sent to IG.</p>
       <div class="confirm" id="confirm" hidden></div>
       <p id="tMsg" class="help"></p>
     </div>
@@ -218,7 +224,7 @@ function initChart(){
   candles=chart.addSeries(L.CandlestickSeries,{upColor:c('--up'),downColor:c('--down'),wickUpColor:c('--up'),wickDownColor:c('--down'),borderVisible:false,priceFormat:{type:'price',precision:1,minMove:0.1}});
   vwapS=chart.addSeries(L.LineSeries,{color:'#b06df0',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   chart.subscribeCrosshairMove(p=>{const d=p&&p.seriesData&&p.seriesData.get(candles);$('legend').textContent=d?`O ${lvl(d.open)}  H ${lvl(d.high)}  L ${lvl(d.low)}  C ${lvl(d.close)}`:''});
-  chart.subscribeClick(p=>{if(!ST.pick||!p.point)return;const px=candles.coordinateToPrice(p.point.y);if(px==null)return;$('stop').value=(+px).toFixed(1);ST.pick=false;$('pickStop').setAttribute('aria-pressed','false');calc()});
+  for(const id of ['risk','stopPts'])$(id).addEventListener('input',calc);
   tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlt-ind',getBars:()=>agg(ST.bars,ST.tf).map(b=>({...b,time:ukSec(b.time)})),getStake:()=>ST.pending&&ST.pending.size||null});
   dragInit(box);
 }
@@ -272,47 +278,38 @@ function liveBar(q){
 setInterval(()=>{if(ST.epic&&!document.hidden)loadBars()},60000);
 
 /* ---------- ticket ---------- */
-$('pickStop').onclick=e=>{e.preventDefault();ST.pick=!ST.pick;$('pickStop').setAttribute('aria-pressed',ST.pick);if(ST.pick)toast('Click the chart where the stop should go.')};
-$('rr').onchange=()=>{$('target').hidden=$('rr').value!=='lvl';calc()};
-for(const id of ['risk','stop','target'])$(id).oninput=calc;
-function ticket(){
-  const q=ST.q,m=ST.mkt,risk=num('risk'),stop=num('stop');
+// a bet in one direction: stop a set number of points away, £ per point from your risk
+function ticket(dir){
+  const q=ST.q,m=ST.mkt,risk=num('risk'),dist=num('stopPts');
   if(!q||!m||q.bid==null)return {err:'Waiting for a price.'};
   if(!(risk>0))return {err:'Enter how many £ you want to risk.'};
-  if(!(stop>0))return {err:'Set a stop level (type it or pick it on the chart).'};
-  const mid=(q.bid+q.offer)/2,dir=stop<mid?'BUY':'SELL',entry=dir==='BUY'?q.offer:q.bid,dist=Math.abs(entry-stop);
-  if(!(dist>0))return {err:'The stop is at the price.'};
-  if(dir==='BUY'?stop>=q.bid:stop<=q.offer)return {err:'The stop is inside the spread.'};
-  const size=Math.floor(risk/dist*100)/100;
-  const trail=$('trail').value==='on'?+dist.toFixed(1):null;
-  let target=null;const rr=$('rr').value;
-  if(rr==='lvl'){target=num('target');if(target!=null&&(dir==='BUY'?target<=entry:target>=entry))return {err:'The target is on the wrong side of the price.'}}
-  else if(+rr>0)target=+(entry+(dir==='BUY'?1:-1)*+rr*dist).toFixed(1);
-  const min=m.minSize;
+  if(!(dist>0))return {err:'Enter how many points away the stop goes.'};
+  const L=dir==='BUY',entry=L?q.offer:q.bid,stop=+(L?entry-dist:entry+dist).toFixed(1);
+  const ms=m.minStop&&m.minStop.unit==='POINTS'?m.minStop.value:null;if(ms&&dist<ms)return {err:`IG needs the stop at least ${ms} pts away on this market.`};
+  const size=Math.floor(risk/dist*100)/100,trail=$('trail').value==='on'?+dist.toFixed(1):null;
+  const target=ST.rr?+(L?entry+dist*ST.rr:entry-dist*ST.rr).toFixed(1):null,min=m.minSize;
   return {trail,dir,entry,stop,dist,size,target,risk:size*dist,win:target!=null?size*Math.abs(target-entry):null,min,
-    warn:min&&size<min?`Below IG's minimum stake of £${min}/pt for this market. Widen your risk or tighten the stop.`:''};
+    warn:min&&size<min?`Below IG's minimum stake of £${min}/pt for this market. Risk more or use a closer stop.`:''};
 }
 function calc(){
-  const t=ticket();ST.pending=t.err?null:t;
-  $('calc').innerHTML=t.err?`<dt style="grid-column:1/-1">${esc(t.err)}</dt>`:
-    `<dt>Direction</dt><dd class="side ${t.dir==='BUY'?'pos':'neg'}">${t.dir==='BUY'?'BUY (stop below)':'SELL (stop above)'}</dd><dt>Stake</dt><dd><b>£${t.size.toFixed(2)}/pt</b></dd>
-     <dt>Stop distance</dt><dd>${lvl(t.dist)} pts</dd><dt>If stopped</dt><dd class="neg">${gbp(-t.risk,true)}</dd>`+
-    (t.target!=null?`<dt>Target</dt><dd>${lvl(t.target)}</dd><dt>If target hit</dt><dd class="pos">${gbp(t.win,true)}</dd>`:'')+
-    (t.warn?`<dt style="grid-column:1/-1" class="err">${esc(t.warn)}</dt>`:'');
-  // the planned stop shows on the chart as a dashed line
+  for(const d of ['BUY','SELL']){const t=ticket(d);$(d==='BUY'?'buySub':'sellSub').textContent=t.err?'':`£${t.size.toFixed(2)}/pt · risk ${gbp(t.risk)}`}
+  const t=ST.hover?ticket(ST.hover):null;ST.pending=t&&!t.err?t:null;
   drawLines();
 }
+ST.rr=LS.get('tlt-rr',3);
+$('rrSeg').querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.r===ST.rr);b.onclick=()=>{ST.rr=+b.dataset.r;LS.set('tlt-rr',ST.rr);$('rrSeg').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));calc()}});
+$('stopPts').value=LS.get('tlt-stoppts',5);$('stopPts').addEventListener('change',()=>LS.set('tlt-stoppts',num('stopPts')));
+for(const [id,d] of [['buyBtn','BUY'],['sellBtn','SELL']]){$(id).addEventListener('mouseenter',()=>{ST.hover=d;calc()});$(id).addEventListener('mouseleave',()=>{ST.hover=null;calc()})}
 function ask(dir){
-  const t=ticket();$('tMsg').textContent='';
+  const t=ticket(dir);$('tMsg').textContent='';
   if(t.err){toast(t.err);return}
-  if(t.dir!==dir){toast(dir==='BUY'?'For a BUY the stop must be below the price.':'For a SELL the stop must be above the price.');return}
   if(t.warn){toast(t.warn);return}
   const c=$('confirm');c.hidden=false;
   c.innerHTML=`<b>${dir} £${t.size.toFixed(2)}/pt ${esc(shortName(ST.mkt.name))}</b> at about ${lvl(t.entry)}<br>Stop ${lvl(t.stop)} (${gbp(-t.risk,true)})${t.trail?`, trailing ${t.trail} pts behind`:''}${t.target!=null?` · target ${lvl(t.target)} (${gbp(t.win,true)})`:''}<br><small class="help">IG demo account</small>
     <div class="row"><button id="cNo">Cancel</button><button class="yes" id="cYes">Confirm ${dir}</button></div>`;
   $('cNo').onclick=()=>{c.hidden=true};
   $('cYes').onclick=async()=>{$('cYes').disabled=true;$('cYes').textContent='Sending…';
-    try{const r=await api('open',{epic:ST.epic,expiry:ST.mkt.expiry,direction:dir,size:t.size,stop:t.stop,limit:t.target,trail:t.trail,step:ST.mkt.minStep||1});c.hidden=true;$('tMsg').innerHTML=`<span class="pos">Done: ${dir} at ${lvl(r.level)}.</span>`;toast(`${dir} filled at ${lvl(r.level)}`);$('stop').value='';calc();pollPos()}
+    try{const r=await api('open',{epic:ST.epic,expiry:ST.mkt.expiry,direction:dir,size:t.size,stop:t.stop,limit:t.target,trail:t.trail,step:ST.mkt.minStep||1});c.hidden=true;$('tMsg').innerHTML=`<span class="pos">Done: ${dir} at ${lvl(r.level)}.</span>`;toast(`${dir} filled at ${lvl(r.level)}`);calc();pollPos()}
     catch(e){c.hidden=true;$('tMsg').innerHTML='<span class="err">'+esc(e.message)+'</span>'}};
 }
 $('buyBtn').onclick=()=>ask('BUY');$('sellBtn').onclick=()=>ask('SELL');
@@ -354,7 +351,7 @@ function drawLines(){
     add(p.dealId+':s',p.stop,'#ef5b61','Stop',0,{id:p.dealId,k:'stop',p});
     add(p.dealId+':l',p.limit,'#35c47a','Target',0,{id:p.dealId,k:'limit',p});
   }
-  const t=ST.pending;if(t){add('plan:s',t.stop,'#ff7a2f','Planned stop',2);if(t.target!=null)add('plan:t',t.target,'#ff7a2f','Planned target',2)}
+  const t=ST.pending;if(t){add('plan:s',t.stop,'#ef5b61','Planned stop',2);if(t.target!=null)add('plan:t',t.target,'#35c47a','Planned target',2)}
 }
 function dragInit(box){
   let drag=null;
