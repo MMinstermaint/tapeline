@@ -17,6 +17,7 @@ const { startBacktest } = require('./backtest');
 const { startOrb } = require('./orb');
 const { startPmh } = require('./pmh');
 const { startIndexOrb } = require('./indexOrb');
+const { startPractice } = require('./practice');
 const { startIg } = require('./ig');
 const VERSION = require('../package.json').version;
 /* global __UPDATE_REPO__ */
@@ -134,6 +135,7 @@ const backtest = startBacktest({ getSettings: () => settings, log: m => { try { 
 const orb = startOrb({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const pmh = startPmh({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const indexOrb = startIndexOrb({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
+const practice = startPractice({ getSettings: () => settings, dataDir, log });
 const ig = startIg({ getSettings: () => settings, saveSettings: () => saveSettings(), dataDir, log });
 
 const server = http.createServer(async (req, res) => {
@@ -155,11 +157,13 @@ const server = http.createServer(async (req, res) => {
   if (await pmh.handle(req, res, p, readBody, json)) return;
   if (await indexOrb.handle(req, res, p, readBody, json)) return;
   if (await ig.handle(req, res, p, url, readBody, json)) return;
+  if (await practice.handle(req, res, p, url, readBody, json)) return;
   if (await bot.handle(req, res, p, readBody, json)) return;
   if (p === '/journal') p = '/journal.html';
   if (p === '/bot') p = '/bot.html';
   if (p === '/stake') p = '/stake.html';
   if (p === '/trade') p = '/trade.html';
+  if (p === '/practice') p = '/practice.html';
   if (p === '/api/settings') {
     // custom header blocks other websites from changing settings through your browser
     if (req.headers['x-tapeline'] !== '1') return json(res, 403, { error: 'forbidden' });
