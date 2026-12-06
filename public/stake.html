@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23ff7a2f%22/%3E%3C/svg%3E">
+<title>Tapeline Stake Calculator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=Roboto+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Spread bet stake calculator: £ per point from your risk and stop. Everything stays in this browser. */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3f0,#121416);--panel:light-dark(#ffffff,#1a1d20);--panel2:light-dark(#ecebe7,#202428);--line:light-dark(#d9d7d1,#2c3136);
+--ink:light-dark(#15171a,#e9e7e2);--mute:light-dark(#5f646b,#9aa0a6);--up:light-dark(#0f8a4a,#35c47a);--down:light-dark(#c4252c,#ef5b61);--sig:light-dark(#d8560f,#ff7a2f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Schibsted Grotesk",system-ui,sans-serif}
+.num{font-family:"Roboto Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+header{border-bottom:1px solid var(--line);background:var(--panel)}
+.wrap{max-width:860px;margin:0 auto;padding-inline:16px}
+header .wrap{display:flex;align-items:center;gap:14px;padding-block:10px}
+h1{margin:0;font-size:21px;letter-spacing:-.02em;font-weight:700}
+h1 b{color:var(--sig)}
+main{padding-block:16px 48px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--mute)}
+input,select{font:inherit;font-family:"Roboto Mono",ui-monospace,monospace;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-height:40px;width:100%}
+select{font-family:inherit}
+input:focus,select:focus{outline:2px solid var(--sig);outline-offset:-1px}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{flex:1;font:inherit;background:var(--panel);color:var(--mute);border:0;padding:8px;cursor:pointer;min-height:40px}
+.seg button[aria-pressed=true]{background:var(--panel2);color:var(--ink);font-weight:700}
+.big{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel)}
+.tile .k{font-size:12px;color:var(--mute)}
+.tile .v{font:700 24px "Roboto Mono",monospace;margin-top:2px}
+.tile.hero{border-color:var(--sig)}
+.tile.hero .v{color:var(--sig);font-size:26px}
+.tile .s{font-size:12px;color:var(--mute);margin-top:2px}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.help{font-size:13px;color:var(--mute);margin:8px 0 0}
+.warn{color:var(--down);font-weight:600}
+.side{font-weight:700}
+</style>
+<body>
+<header><div class="wrap"><h1>Tape<b>line</b> Stake Calculator</h1><span style="flex:1"></span><span class="help" style="margin:0">Spread bets, £ per point</span></div></header>
+<main class="wrap">
+  <section class="card">
+    <h2>Your risk</h2>
+    <div class="grid">
+      <label>Account balance (£)<input id="bal" inputmode="decimal" placeholder="e.g. 5000"></label>
+      <label>Risk per trade<div class="seg" id="riskMode"><button data-m="pct" aria-pressed="true">% of balance</button><button data-m="gbp" aria-pressed="false">Fixed £</button></div></label>
+      <label id="pctBox">Risk (% of balance)<input id="pct" inputmode="decimal" value="1"></label>
+      <label id="gbpBox" hidden>Risk (£)<input id="gbp" inputmode="decimal" value="50"></label>
+    </div>
+  </section>
+  <section class="card">
+    <h2>The trade</h2>
+    <div class="grid">
+      <label>Market<select id="mkt"></select></label>
+      <label>Entry level<input id="entry" inputmode="decimal" placeholder="e.g. 6850.5"></label>
+      <label>Stop level<input id="stop" inputmode="decimal" placeholder="e.g. 6840"></label>
+      <label>Target level (optional)<input id="target" inputmode="decimal" placeholder="or leave empty"></label>
+      <label>Spread (points)<input id="spread" inputmode="decimal"></label>
+      <label>Margin rate (%)<input id="margin" inputmode="decimal"></label>
+      <label>Stake rounded down to<select id="step"><option value="0.01">£0.01</option><option value="0.1" selected>£0.10</option><option value="0.5">£0.50</option><option value="1">£1</option></select></label>
+      <label>Include the spread in my risk<select id="incSpread"><option value="1" selected>Yes</option><option value="0">No</option></select></label>
+    </div>
+    <p class="help">Spread and margin start at typical figures for the market you pick. Check the real spread on IG or TradingView before you trade, because it widens outside the main hours.</p>
+  </section>
+  <section id="out" class="big"></section>
+  <p id="note" class="help"></p>
+</main>
+<script>
+try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
+const $=id=>document.getElementById(id);
+// typical IG figures (spread varies; margin = FCA retail rates: major indices 5%, major FX 3.33%, gold 5%, other commodities 10%, shares 20%)
+const MARKETS=[
+  {n:'US 500',spread:0.4,margin:5},{n:'US Tech 100',spread:1,margin:5},{n:'Wall Street',spread:1.6,margin:5},
+  {n:'Germany 40',spread:1.2,margin:5},{n:'FTSE 100',spread:1,margin:5},{n:'Gold',spread:0.3,margin:5},
+  {n:'Oil - US Crude',spread:2.8,margin:10},{n:'EUR/USD',spread:0.6,margin:3.33},{n:'GBP/USD',spread:0.9,margin:3.33},
+  {n:'US / UK share',spread:0,margin:20},{n:'Other',spread:0,margin:5}];
+$('mkt').innerHTML=MARKETS.map((m,i)=>`<option value="${i}">${m.n}</option>`).join('');
+const KEEP=['bal','pct','gbp','mkt','spread','margin','step','incSpread'];
+const saved=JSON.parse(localStorage.getItem('tl-stake')||'{}');
+let mode=saved.mode||'pct';
+for(const k of KEEP)if(saved[k]!=null)$(k).value=saved[k];
+if(saved.spread==null){$('spread').value=MARKETS[0].spread;$('margin').value=MARKETS[0].margin}
+$('mkt').onchange=()=>{const m=MARKETS[+$('mkt').value];$('spread').value=m.spread;$('margin').value=m.margin;calc()};
+document.querySelectorAll('#riskMode button').forEach(b=>b.onclick=e=>{e.preventDefault();mode=b.dataset.m;calc()});
+document.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',calc));
+const num=id=>{const v=parseFloat(String($(id).value).replace(/[£,\s]/g,''));return isFinite(v)?v:null};
+const gbp=(v,sign)=>v==null||!isFinite(v)?'–':(v<0?'-':sign&&v>0?'+':'')+'£'+Math.abs(v).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+const pts=v=>v==null||!isFinite(v)?'–':(+v.toFixed(2)).toLocaleString('en-GB')+' pts';
+const tile=(k,v,s,c='')=>`<div class="tile ${c}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`;
+function calc(){
+  document.querySelectorAll('#riskMode button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===mode));
+  $('pctBox').hidden=mode!=='pct';$('gbpBox').hidden=mode!=='gbp';
+  const s={mode};for(const k of KEEP)s[k]=$(k).value;localStorage.setItem('tl-stake',JSON.stringify(s));
+  const bal=num('bal'),risk=mode==='pct'?(bal!=null&&num('pct')!=null?bal*num('pct')/100:null):num('gbp');
+  const entry=num('entry'),stop=num('stop'),target=num('target'),spread=num('spread')||0,margin=num('margin')||0,step=+$('step').value,inc=$('incSpread').value==='1';
+  const out=$('out'),note=$('note');
+  if(risk==null||!(risk>0)){out.innerHTML='';note.textContent='Enter your balance and risk to start.';return}
+  if(entry==null||stop==null){out.innerHTML=tile('Risk on this trade',gbp(risk),mode==='pct'?num('pct')+'% of '+gbp(bal):'fixed');note.textContent='Now enter the entry and stop levels.';return}
+  const dist=Math.abs(entry-stop);
+  if(!(dist>0)){out.innerHTML='';note.innerHTML='<span class="warn">The stop can\'t be at the entry.</span>';return}
+  const dir=stop<entry?1:-1, lossPts=dist+(inc?spread:0);
+  const raw=risk/lossPts, stake=Math.floor(raw/step+1e-9)*step;
+  const actual=stake*lossPts, notional=stake*entry, marginGbp=notional*margin/100;
+  let h=tile('Stake','£'+stake.toFixed(step<1?2:0)+'/pt',`exact: £${raw.toFixed(2)} a point`,'hero')+
+    tile('Direction',`<span class="side ${dir>0?'pos':'neg'}">${dir>0?'BUY':'SELL'}</span>`,dir>0?'stop is below the entry':'stop is above the entry')+
+    tile('If the stop is hit',gbp(-actual,true),`${pts(dist)}${inc&&spread?' + '+pts(spread)+' spread':''}`,'neg')+
+    tile('Margin needed',gbp(marginGbp),`${margin}% of ${gbp(notional)} exposure`);
+  if(target!=null){
+    const tDist=(target-entry)*dir;
+    if(tDist>0){h+=tile('If the target is hit',gbp(stake*tDist,true),pts(tDist),'pos')+tile('Reward : risk',(tDist/lossPts).toFixed(2)+' : 1',tDist/lossPts<1.5?'under 1.5 : 1 needs a high win rate':'')}
+    else h+=tile('Target','–','<span class="warn">target is on the wrong side of the entry</span>');
+  }
+  out.innerHTML=h;
+  let n='';
+  if(stake<=0)n='<span class="warn">Your risk is too small for this stop at that rounding. Use a closer stop, more risk, or round to a smaller step.</span>';
+  else if(bal!=null&&marginGbp>bal)n='<span class="warn">The margin needed is more than your balance.</span>';
+  else if(bal!=null&&actual/bal>0.03)n='<span class="warn">This risks more than 3% of your account on one trade.</span>';
+  note.innerHTML=n||'IG has a minimum stake per market (often £0.50 or £1 a point). If the stake is below it, use a closer stop or skip the trade. Your numbers are only saved in this browser.';
+}
+calc();
+</script>
