@@ -27,7 +27,12 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
   async function call(method, p, { version = 1, body, auth = true, retry = true, del = false } = {}) {
     const c = cfg();
     const h = { 'X-IG-API-KEY': c.apiKey, 'Content-Type': 'application/json; charset=UTF-8', Accept: 'application/json; charset=UTF-8', Version: String(version) };
-    if (auth) { if (!sess) await login(); h.CST = sess.cst; h['X-SECURITY-TOKEN'] = sess.xst; }
+    if (auth) {
+      if (!sess) await login();
+      else if (sess.oauth && Date.now() > sess.oauth.exp) await refresh();
+      if (sess.oauth) { h.Authorization = 'Bearer ' + sess.oauth.access; if (sess.accountId) h['IG-ACCOUNT-ID'] = sess.accountId; }
+      else { h.CST = sess.cst; h['X-SECURITY-TOKEN'] = sess.xst; }
+    }
     if (del) h._method = 'DELETE'; // IG's way of sending a DELETE with a body
     let r;
     try { r = await fetch(BASE + p, { method: del ? 'POST' : method, headers: h, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) }); }
@@ -49,27 +54,61 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
       'error.public-api.exceeded-api-key-allowance': 'Too many requests to IG for a moment. Wait a minute.',
       'error.public-api.exceeded-account-allowance': 'Too many requests to IG for a moment. Wait a minute.',
       'error.public-api.exceeded-account-historical-data-allowance': "IG's weekly price-history allowance is used up. Charts will build from live prices until it resets.",
+      'error.security.account-migrated': 'IG moved this login to its newer sign-in system. Use the username shown in My IG (not your email).',
+      'error.security.oauth-token-invalid': 'IG ended the session. Try again.',
       'error.security.api-key-restricted': 'This API key is for a different kind of account. Create one for your demo account.',
     })[code] || '';
   }
 
+  // IG has two ways to log in. Older logins get CST / X-SECURITY-TOKEN (session v2). Logins IG has moved to its
+  // "client account" model are refused there with error.security.account-migrated and must use session v3, which
+  // returns OAuth tokens (access token lasts about a minute, refreshed with the refresh token).
+  let useV3 = false;
+  const oauthOf = (o) => ({ access: o.access_token, refresh: o.refresh_token, exp: Date.now() + Math.max(15, (Number(o.expires_in) || 60) - 10) * 1000 });
+  async function refresh() {
+    const s0 = sess;
+    try {
+      const { j } = await call('POST', '/session/refresh-token', { auth: false, body: { refresh_token: s0.oauth.refresh } });
+      if (!j.access_token) throw new Error('no token');
+      if (sess === s0) sess.oauth = oauthOf(j);
+    } catch { if (sess === s0) sess = null; await login(); }
+  }
   async function login() {
     if (loginP) return loginP;
     loginP = (async () => {
       const c = cfg();
       if (!configured()) throw new Error('Add your IG API key, username and password first.');
-      const { j, h } = await call('POST', '/session', { version: 2, auth: false, body: { identifier: c.identifier, password: c.password } });
-      sess = { cst: h.get('cst'), xst: h.get('x-security-token'), accountId: j.currentAccountId, at: Date.now() };
-      // use the spread betting account (IG logins can hold CFD and share dealing accounts too)
-      const sb = (j.accounts || []).find(a => a.accountType === 'SPREADBET');
-      if (!sb) { sess = null; throw new Error('No spread betting account on this IG login. Add one in My IG (demo).'); }
-      if (sb.accountId !== sess.accountId) {
-        const r = await call('PUT', '/session', { body: { accountId: sb.accountId, defaultAccount: false } });
-        const x = r.h.get('x-security-token'); if (x) sess.xst = x;
-        sess.accountId = sb.accountId;
+      const creds = { identifier: String(c.identifier).trim(), password: c.password };
+      if (!useV3) {
+        try {
+          const { j, h } = await call('POST', '/session', { version: 2, auth: false, body: creds });
+          sess = { cst: h.get('cst'), xst: h.get('x-security-token'), accountId: j.currentAccountId, at: Date.now() };
+          // use the spread betting account (IG logins can hold CFD and share dealing accounts too)
+          const sb = (j.accounts || []).find(a => a.accountType === 'SPREADBET');
+          if (!sb) { sess = null; throw new Error('No spread betting account on this IG login. Add one in My IG (demo).'); }
+          if (sb.accountId !== sess.accountId) {
+            const r = await call('PUT', '/session', { body: { accountId: sb.accountId, defaultAccount: false } });
+            const x = r.h.get('x-security-token'); if (x) sess.xst = x;
+            sess.accountId = sb.accountId;
+          }
+          sess.accountName = sb.accountName || 'Spread bet';
+          log(`IG: logged in to demo spread bet account ${sess.accountId}`);
+          return sess;
+        } catch (e) {
+          if (!/moved this login|account-migrated/.test(e.message)) throw e;
+          useV3 = true;
+        }
       }
+      const { j } = await call('POST', '/session', { version: 3, auth: false, body: creds });
+      if (!j.oauthToken || !j.oauthToken.access_token) throw new Error('IG login gave no session token. Try again.');
+      sess = { oauth: oauthOf(j.oauthToken), accountId: j.accountId, clientId: j.clientId, at: Date.now() };
+      // pick the spread betting account; with this kind of login every request names its account
+      const { j: a } = await call('GET', '/accounts');
+      const sb = (a.accounts || []).find(x => x.accountType === 'SPREADBET');
+      if (!sb) { sess = null; throw new Error('No spread betting account on this IG login. Add one in My IG (demo).'); }
+      sess.accountId = sb.accountId;
       sess.accountName = sb.accountName || 'Spread bet';
-      log(`IG: logged in to demo spread bet account ${sess.accountId}`);
+      log(`IG: logged in (new sign-in) to demo spread bet account ${sess.accountId}`);
       return sess;
     })();
     try { return await loginP; } finally { loginP = null; }
@@ -211,7 +250,7 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
       const body = async () => { try { return JSON.parse(await readBody(req) || '{}'); } catch { return {}; } };
       if (p === '/api/ig/status') {
         if (!configured()) return json(res, 200, { configured: false, demo: DEMO }), true;
-        await login();
+        if (!sess) await login();
         return json(res, 200, { configured: true, demo: DEMO, account: await account(), hint: cfg().identifier }), true;
       }
       if (p === '/api/ig/settings' && req.method === 'POST') {
