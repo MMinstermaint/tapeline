@@ -81,6 +81,7 @@ td input{width:90px;min-height:30px;padding:3px 6px}
   <h1>Tape<b>line</b> Trade</h1><span class="badge">IG DEMO</span>
   <span class="grow"></span>
   <span id="acct" class="num help" style="margin:0"></span>
+  <a href="/practice" style="color:var(--mute);font-size:13px">Practice</a>
   <a href="/stake" target="tapeline-stake" style="color:var(--mute);font-size:13px">Stake calculator</a>
   <button id="discBtn" hidden>Disconnect IG</button>
 </div></header>
@@ -199,7 +200,7 @@ async function setMarket(epic){
 let chart,candles,vwapS,orHi,orLo;const lines=new Map();
 function initChart(){
   const L=window.LightweightCharts,box=$('chart');box.querySelector('.msg').remove();
-  const css=getComputedStyle(document.documentElement),c=v=>css.getPropertyValue(v).trim();
+  const c=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.appendChild(e);const r=getComputedStyle(e).color;e.remove();return r}; // resolves light-dark() colours, which the chart can't read
   chart=L.createChart(box,{autoSize:true,layout:{background:{color:'transparent'},textColor:c('--mute'),fontFamily:'Roboto Mono'},grid:{vertLines:{color:c('--line')},horzLines:{color:c('--line')}},
     rightPriceScale:{borderColor:c('--line')},timeScale:{borderColor:c('--line'),timeVisible:true,secondsVisible:false},crosshair:{mode:0}});
   candles=chart.addSeries(L.CandlestickSeries,{upColor:c('--up'),downColor:c('--down'),wickUpColor:c('--up'),wickDownColor:c('--down'),borderVisible:false,priceFormat:{type:'price',precision:1,minMove:0.1}});
