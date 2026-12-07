@@ -112,12 +112,13 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
 <main class="wrap">
   <div>
     <div class="bar">
-      <select id="mkSel" title="Market"><option value="us500">US 500</option><option value="wallst">Wall Street</option></select>
+      <select id="mkSel" title="Market"><option value="us500">US 500</option><option value="ustech">US Tech 100 (Nasdaq)</option><option value="wallst">Wall Street</option></select>
       <button id="newBtn" class="pri">New random day</button>
       <input id="dateIn" type="date" title="Or pick a date" min="2016-01-04">
       <button id="dateBtn">Load date</button>
       <span class="grow"></span>
       <span class="mk" id="tf"><button data-m="1">1m</button><button data-m="5" aria-pressed="true">5m</button><button data-m="15">15m</button></span>
+      <button id="orBtn" title="High, low and midpoint of the first 15-minute candle">Opening range</button>
       <button id="indBtn">Indicators ▾</button>
       <button id="rulerBtn" aria-pressed="false" title="Measure: click a start and an end point. Shift + click works too. Esc clears it.">📏 Measure</button>
     </div>
@@ -129,7 +130,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <span class="grow"></span>
       <button id="revealBtn">Reveal date</button>
     </div>
-    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500 / Dow ETFs converted to IG points, so they track IG's US 500 and Wall Street very closely but not to the point. Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it.</p>
+    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it.</p>
   </div>
   <aside>
     <div class="card">
@@ -145,7 +146,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <details id="more"><summary>More options</summary>
         <label class="f">Trailing stop<div class="in"><select id="trail"><option value="off">Off</option><option value="0">Trail straight away</option><option value="1">Start trailing at +1R</option><option value="2">Start trailing at +2R</option></select></div></label>
         <label class="f">Enter at a level instead (breakout or pullback)<div class="in"><input id="entryLvl" inputmode="decimal" placeholder="blank = enter now"><button id="lvlClear" title="Enter now instead">×</button></div></label>
-        <div class="mk" id="orQuick" style="margin:-2px 0 8px"><button data-q="hi">Range high</button><button data-q="lo">Range low</button></div>
+        <div class="mk" id="orQuick" style="margin:-2px 0 8px"><button data-q="hi">OR high</button><button data-q="lo">OR low</button></div>
       </details>
       <p id="tMsg" class="help"></p>
     </div>
@@ -203,7 +204,7 @@ function initChart(){
   vwapS=chart.addSeries(L.LineSeries,{color:'#b06df0',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   chart.subscribeCrosshairMove(p=>{const d=p&&p.seriesData&&p.seriesData.get(candles);$('legend').textContent=d?`O ${lvl(d.open)}  H ${lvl(d.high)}  L ${lvl(d.low)}  C ${lvl(d.close)}`:''});
   tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlp-ind',getBars:()=>ST.drawn,getStake:()=>ST.pos?ST.pos.size:(calc('BUY')||{}).size||null,
-    extraMenu:'<hr>'+[['vwap','VWAP'],['or','Opening range (first 15 min)'],['pd','Previous day high / low / close'],['pm','Pre-market high / low']].map(([k,n])=>`<label><input type="checkbox" data-lv="${k}" ${LV[k]?'checked':''}> <i class="pn"></i>${n}</label>`).join(''),
+    extraMenu:'<hr>'+[['vwap','VWAP'],['pd','Previous day high / low / close'],['pm','Pre-market high / low']].map(([k,n])=>`<label><input type="checkbox" data-lv="${k}" ${LV[k]?'checked':''}> <i class="pn"></i>${n}</label>`).join(''),
     onMenu:pop=>pop.querySelectorAll('[data-lv]').forEach(c=>c.onchange=()=>{LV[c.dataset.lv]=c.checked;LS.set('tlp-lv',LV);draw(true)})});
   zoneInit(box);
 }
@@ -247,7 +248,7 @@ function draw(full){
 function setLine(k,price,color,title,style){if(lines[k]){candles.removePriceLine(lines[k]);delete lines[k]}if(price==null)return;lines[k]=candles.createPriceLine({price,color,lineWidth:k==='entry'||k==='stop'||k==='target'||k==='order'?2:1,lineStyle:style??2,axisLabelVisible:true,title})}
 function drawLines(){
   const on=LV.or&&ST.orHi!=null;
-  setLine('orHi',on?ST.orHi:null,'#7f8a96','range high',1);setLine('orLo',on?ST.orLo:null,'#7f8a96','range low',1);
+  setLine('orHi',on?ST.orHi:null,'#e2b33c','OR high',0);setLine('orLo',on?ST.orLo:null,'#e2b33c','OR low',0);setLine('orMid',on?(ST.orHi+ST.orLo)/2:null,'#e2b33c','OR mid',1);
   const pd=LV.pd&&ST.D&&ST.D.prev.length?ST.D.prev:null;
   setLine('pdH',pd?Math.max(...pd.map(b=>b.high)):null,'#c9a227','prev high',3);setLine('pdL',pd?Math.min(...pd.map(b=>b.low)):null,'#c9a227','prev low',3);setLine('pdC',pd?pd[pd.length-1].close:null,'#c9a227','prev close',3);
   const pm=LV.pm&&ST.D?ST.D.bars.filter(b=>etMin(b.time)<570):[];
@@ -284,6 +285,7 @@ $('dateBtn').onclick=()=>{const d=$('dateIn').value;if(!d){toast('Pick a date fi
 $('revealBtn').onclick=()=>{if(!ST.D)return;ST.revealed=true;clock();renderLog()};
 $('mkSel').value=LS.get('tlp-mk','us500');$('mkSel').onchange=()=>LS.set('tlp-mk',$('mkSel').value);
 
+$('orBtn').setAttribute('aria-pressed',LV.or);$('orBtn').onclick=()=>{LV.or=!LV.or;LS.set('tlp-lv',LV);$('orBtn').setAttribute('aria-pressed',LV.or);drawLines()};
 /* ---------- time moves on ---------- */
 // one step = a quarter of a minute bar. Returns false at the end of the day.
 function step(){

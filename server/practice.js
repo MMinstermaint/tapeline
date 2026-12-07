@@ -1,5 +1,5 @@
 // Practice mode (Joshua, 2026-12-06): replay a random past day of the US 500 (or Wall Street) one candle at a
-// time and place pretend spread bets. Uses Alpaca's minute history of SPY (x10 = US 500 points) and DIA
+// time and place pretend spread bets. Uses Alpaca's minute history of SPY (x10 = US 500 points), QQQ (x41 ~ US Tech 100) and DIA
 // (x100 = Wall Street points), which go back to 2016, so IG's small weekly price allowance isn't touched.
 // Nothing here talks to IG or places real orders. The practice log is kept in practice.json in the data folder.
 const fs = require('fs');
@@ -9,6 +9,8 @@ const DATA = process.env.ALPACA_DATA || 'https://data.alpaca.markets';
 const MARKETS = {
   us500: { sym: 'SPY', mult: 10, name: 'US 500', spread: 0.6 },
   wallst: { sym: 'DIA', mult: 100, name: 'Wall Street', spread: 2.4 },
+  // QQQ x 41 is within about 1% of the Nasdaq 100 (NDX) since 2016; the ratio drifts a little over the years
+  ustech: { sym: 'QQQ', mult: 41, name: 'US Tech 100', spread: 1.2 },
 };
 const FIRST = '2016-01-04';
 
