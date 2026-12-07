@@ -83,6 +83,9 @@ td input{width:90px;min-height:30px;padding:3px 6px}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:13.5px;display:none;z-index:60;max-width:calc(100vw - 32px)}
 #movebar{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:4;background:var(--panel);border:2px solid var(--sig);border-radius:8px;padding:8px 10px;display:flex;gap:8px;align-items:center;font-size:13.5px}
 .mk{display:flex;gap:4px;flex-wrap:wrap}
+#ndxpop,.ndxpop{position:absolute;z-index:20;top:40px;left:0;width:300px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.3);padding:8px}
+.ndxpop input{width:100%;margin-bottom:6px}
+#ndxList{max-height:340px;overflow:auto}#ndxList div{padding:6px 8px;cursor:pointer;font-size:13px;border-radius:5px}#ndxList div:hover{background:var(--panel2)}#ndxList b{font-family:"Roboto Mono",monospace;display:inline-block;width:56px}
 #results{position:absolute;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:8px;max-height:320px;overflow:auto;min-width:320px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 #results div{padding:7px 10px;cursor:pointer;font-size:13px}
 #results div:hover{background:var(--panel2)}
@@ -116,10 +119,12 @@ td input{width:90px;min-height:30px;padding:3px 6px}
   <div>
     <div class="bar">
       <div class="mk" id="presets"></div>
+      <span style="position:relative"><button id="ndxBtn" title="Spread bet on a Nasdaq 100 company">Nasdaq 100 stocks ▾</button><div id="ndxPop" class="ndxpop" hidden><input id="ndxQ" placeholder="Filter, e.g. Apple or NVDA" autocomplete="off"><div id="ndxList"></div></div></span>
       <span style="position:relative"><input id="search" placeholder="Search IG markets…" size="18" autocomplete="off"><div id="results" hidden></div></span>
       <span class="grow"></span>
       <span class="mk" id="tf"><button data-m="1">1m</button><button data-m="5" aria-pressed="true">5m</button></span>
-      <select id="orSel" title="Opening range"><option value="0">No opening range</option><option value="us15" selected>US open, 15 min</option><option value="us5">US open, 5 min</option><option value="us30">US open, 30 min</option><option value="uk15">UK open, 15 min</option></select>
+      <button id="orBtn" aria-pressed="true" title="High, low and midpoint of the opening candle">Opening range</button>
+      <select id="orSel" title="Which opening range"><option value="us15" selected>US open, 15 min</option><option value="us5">US open, 5 min</option><option value="us30">US open, 30 min</option><option value="uk15">UK open, 15 min</option></select>
       <button id="vwapBtn" aria-pressed="true">VWAP</button>
       <button id="indBtn">Indicators ▾</button>
       <button id="rulerBtn" aria-pressed="false" title="Measure: click a start and an end point. Shift + click works too. Esc clears it.">📏 Measure</button>
@@ -215,7 +220,7 @@ async function setMarket(epic){
 }
 
 /* ---------- chart ---------- */
-let chart,candles,vwapS,orHi,orLo,tools;const lines=new Map();
+let chart,candles,vwapS,orHi,orLo,orMid,tools;const lines=new Map();
 function initChart(){
   const L=window.LightweightCharts,box=$('chart');box.querySelector('.msg').remove();
   const c=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.appendChild(e);const r=getComputedStyle(e).color;e.remove();return r}; // resolves light-dark() colours, which the chart can't read
@@ -247,15 +252,15 @@ function drawBars(fit){
   if(fit)chart.timeScale().fitContent();
 }
 function drawOR(){
-  for(const l of [orHi,orLo])if(l)candles.removePriceLine(l);orHi=orLo=null;
-  const v=$('orSel').value;if(v==='0'||!ST.bars.length)return;
+  for(const l of [orHi,orLo,orMid])if(l)candles.removePriceLine(l);orHi=orLo=orMid=null;
+  const v=$('orSel').value;if($('orBtn').getAttribute('aria-pressed')!=='true'||!ST.bars.length)return;
   const [tz,start]=v.startsWith('us')?['America/New_York',570]:['Europe/London',480],len=+v.replace(/\D/g,'');
   const today=dayOf(ST.bars[ST.bars.length-1].time,tz);
   const r=ST.bars.filter(b=>dayOf(b.time,tz)===today&&minOf(b.time,tz)>=start&&minOf(b.time,tz)<start+len);
   if(!r.length)return;
   const hi=Math.max(...r.map(b=>b.high)),lo=Math.min(...r.map(b=>b.low)),done=minOf(ST.bars[ST.bars.length-1].time,tz)>=start+len;
   const o={color:'#e2b33c',lineWidth:1,lineStyle:done?0:2,axisLabelVisible:true};
-  orHi=candles.createPriceLine({...o,price:hi,title:'OR high'});orLo=candles.createPriceLine({...o,price:lo,title:'OR low'});
+  orHi=candles.createPriceLine({...o,lineWidth:2,price:hi,title:'OR high'});orLo=candles.createPriceLine({...o,lineWidth:2,price:lo,title:'OR low'});orMid=candles.createPriceLine({...o,lineStyle:1,price:(hi+lo)/2,title:'OR mid'});
 }
 $('tf').querySelectorAll('button').forEach(b=>b.onclick=()=>{ST.tf=+b.dataset.m;$('tf').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));drawBars(true)});
 $('orSel').onchange=()=>drawOR();
@@ -372,4 +377,19 @@ function dragInit(box){
     $('mvYes').onclick=()=>{bar.remove();amend(p.dealId,d.drag.k==='stop'?d.price:p.stop,d.drag.k==='limit'?d.price:p.limit)}});
 }
 start();
+
+$('orBtn').setAttribute('aria-pressed',LS.get('tlt-or',true));$('orBtn').onclick=()=>{const on=$('orBtn').getAttribute('aria-pressed')!=='true';$('orBtn').setAttribute('aria-pressed',on);LS.set('tlt-or',on);drawOR()};
+/* ---------- Nasdaq 100 stocks: pick one and Tapeline finds IG's daily share bet for it ---------- */
+const NDX='AAPL Apple|MSFT Microsoft|NVDA Nvidia|AMZN Amazon|GOOGL Alphabet|META Meta Platforms|AVGO Broadcom|TSLA Tesla|COST Costco|NFLX Netflix|TMUS T-Mobile US|ASML ASML|CSCO Cisco|AMD AMD|PEP PepsiCo|LIN Linde|AZN AstraZeneca|INTU Intuit|ISRG Intuitive Surgical|ADBE Adobe|PLTR Palantir|QCOM Qualcomm|TXN Texas Instruments|BKNG Booking|AMGN Amgen|AMAT Applied Materials|HON Honeywell|PDD PDD Holdings|GILD Gilead|CMCSA Comcast|ADP ADP|VRTX Vertex|PANW Palo Alto Networks|MU Micron|LRCX Lam Research|APP AppLovin|KLAC KLA|ADI Analog Devices|MELI MercadoLibre|SBUX Starbucks|CRWD CrowdStrike|INTC Intel|CEG Constellation Energy|MSTR Strategy|CTAS Cintas|DASH DoorDash|ORLY O’Reilly|MDLZ Mondelez|SNPS Synopsys|CDNS Cadence|FTNT Fortinet|MAR Marriott|PYPL PayPal|ABNB Airbnb|REGN Regeneron|WDAY Workday|ROP Roper|ADSK Autodesk|CSX CSX|MNST Monster Beverage|AEP American Electric Power|AXON Axon|CHTR Charter|NXPI NXP|PCAR Paccar|FAST Fastenal|TTWO Take-Two|PAYX Paychex|KDP Keurig Dr Pepper|CPRT Copart|ROST Ross Stores|EXC Exelon|TEAM Atlassian|ZS Zscaler|FANG Diamondback|DDOG Datadog|VRSK Verisk|XEL Xcel Energy|CCEP Coca-Cola Europacific|IDXX Idexx|CTSH Cognizant|EA Electronic Arts|BKR Baker Hughes|GEHC GE HealthCare|KHC Kraft Heinz|TTD Trade Desk|ODFL Old Dominion|LULU Lululemon|ON ON Semiconductor|CSGP CoStar|DXCM Dexcom|MCHP Microchip|CDW CDW|WBD Warner Bros Discovery|GFS GlobalFoundries|BIIB Biogen|ARM Arm Holdings|TRI Thomson Reuters|SHOP Shopify|MRVL Marvell'.split('|').map(x=>{const i=x.indexOf(' ');return{t:x.slice(0,i),n:x.slice(i+1)}});
+function ndxRender(){const q=$('ndxQ').value.trim().toLowerCase();$('ndxList').innerHTML=NDX.filter(x=>!q||x.t.toLowerCase().includes(q)||x.n.toLowerCase().includes(q)).map(x=>`<div data-t="${esc(x.t)}" data-n="${esc(x.n)}"><b>${esc(x.t)}</b>${esc(x.n)}</div>`).join('')||'<div class="help">No match</div>';
+  $('ndxList').querySelectorAll('[data-t]').forEach(d=>d.onclick=()=>ndxPick(d.dataset.t,d.dataset.n))}
+async function ndxPick(t,n){$('ndxPop').hidden=true;toast(`Finding ${n} on IG…`);
+  try{let r=await api('search?q='+encodeURIComponent(t));let l=(r.markets||[]).filter(m=>m.type==='SHARES'&&(m.expiry==='DFB'||m.expiry==='-'));
+    if(!l.length){r=await api('search?q='+encodeURIComponent(n));l=(r.markets||[]).filter(m=>m.type==='SHARES'&&(m.expiry==='DFB'||m.expiry==='-'))}
+    const m=l.find(m=>m.name.toLowerCase().startsWith(n.toLowerCase().split(' ')[0]))||l[0];
+    if(!m){toast(`IG doesn't seem to offer a daily spread bet on ${n}.`);return}
+    setMarket(m.epic);toast(`${m.name}: IG prices US shares in cents, so £1 a point = £1 per 1¢ move.`)}catch(e){toast(e.message)}}
+$('ndxBtn').onclick=e=>{e.stopPropagation();const p=$('ndxPop');p.hidden=!p.hidden;if(!p.hidden){ndxRender();$('ndxQ').focus()}};
+$('ndxQ').oninput=ndxRender;$('ndxPop').onclick=e=>e.stopPropagation();
+document.addEventListener('click',()=>{$('ndxPop').hidden=true});
 </script>
