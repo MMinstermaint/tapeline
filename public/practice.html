@@ -95,6 +95,7 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
 .go.big button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:62px;gap:2px}
 .go.big small{font-size:11.5px;font-weight:500;opacity:.92}
 details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}details#more summary{cursor:pointer;color:var(--mute);font-size:13px;margin-bottom:8px}
+#cdown{position:absolute;right:3px;width:58px;z-index:4;text-align:center;font:600 11.5px "Roboto Mono",monospace;color:#fff;padding:1px 0;border-radius:2px;pointer-events:none}
 #clock{position:absolute;right:70px;top:8px;z-index:3;font:12px "Roboto Mono",monospace;color:var(--mute);pointer-events:none}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
 .stats div{border:1px solid var(--line);border-radius:8px;padding:7px 10px}
@@ -207,6 +208,7 @@ function initChart(){
     extraMenu:'<hr>'+[['vwap','VWAP'],['pd','Previous day high / low / close'],['pm','Pre-market high / low']].map(([k,n])=>`<label><input type="checkbox" data-lv="${k}" ${LV[k]?'checked':''}> <i class="pn"></i>${n}</label>`).join(''),
     onMenu:pop=>pop.querySelectorAll('[data-lv]').forEach(c=>c.onchange=()=>{LV[c.dataset.lv]=c.checked;LS.set('tlp-lv',LV);draw(true)})});
   zoneInit(box);
+  ST.cdEl=document.createElement('div');ST.cdEl.id='cdown';ST.cdEl.title='Time until this candle closes';box.appendChild(ST.cdEl);
 }
 // chart time = UK wall clock, so the axis reads UK time
 const ct=s=>ukSec(s);
@@ -260,7 +262,16 @@ function drawLines(){
   setLine('order',O?O.level:null,'#ff7a2f',O?(O.side==='BUY'?'buy order ↕':'sell order ↕'):'',1);
 }
 function quote(){const p=price();if(p==null)return;const sp=ST.D.spread;$('qBid').textContent=lvl(p-sp/2);$('qOffer').textContent=lvl(p+sp/2);if(ST.pos)posInfo();subs();zones()}
-function clock(){const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
+// countdown to the close of the current candle, shown under the price on the right-hand scale (like TradingView)
+function countdown(){
+  const el=ST.cdEl;if(!el||!ST.D)return;const p=price();if(p==null||ST.i>=ST.D.bars.length){el.hidden=true;return}
+  const t=Math.floor(nowSec()),tf=ST.tf*60,rem=Math.max(0,Math.floor(t/tf)*tf+tf-t),y=candles.priceToCoordinate(p);
+  if(y==null){el.hidden=true;return}
+  const last=ST.drawn&&ST.drawn[ST.drawn.length-1],up=!last||last.close>=last.open;
+  el.hidden=false;el.textContent=(rem>=3600?Math.floor(rem/3600)+':':'')+String(Math.floor(rem%3600/60)).padStart(rem>=3600?2:2,'0')+':'+String(rem%60).padStart(2,'0');
+  el.style.top=(y+11)+'px';el.style.background=up?'var(--up)':'var(--down)';
+}
+function clock(){countdown();const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
   $('dayLbl').textContent=ST.revealed?`${ST.D.name} · ${nice(ST.D.date)}`:`${ST.D.name} · mystery day`}
 
 /* ---------- loading a day ---------- */
@@ -318,7 +329,7 @@ let lastEv='';function event(m){evCount++;lastEv=m;toast(m)}
 /* ---------- green / red zones on the chart, and dragging the stop and target ---------- */
 // drawn on the next frame, after the chart has re-scaled
 let zRaf=0;function zones(){if(!zRaf)zRaf=requestAnimationFrame(()=>requestAnimationFrame(()=>{zRaf=0;zonesNow()}));clearTimeout(zones.t);zones.t=setTimeout(zonesNow,250)}
-function zonesNow(){
+function zonesNow(){countdown();
   const el=ST.zEl;if(!el||!chart||!ST.D){if(el)el.innerHTML='';return}
   const P=ST.pos,O=ST.order,c=P?null:O?null:ST.preview?calc(ST.preview):null;
   const z=P?{e:P.entry,s:P.stop,t:P.target,at:P.at}:O?{e:O.level,s:O.stop,t:O.target,at:nowSec()}:c?{e:c.entry,s:c.stop,t:c.target,at:nowSec()}:null;
