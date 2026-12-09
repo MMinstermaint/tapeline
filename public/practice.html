@@ -95,6 +95,7 @@ button.pri{background:var(--sig);border-color:var(--sig);color:#fff;font-weight:
 .go.big button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:62px;gap:2px}
 .go.big small{font-size:11.5px;font-weight:500;opacity:.92}
 details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}details#more summary{cursor:pointer;color:var(--mute);font-size:13px;margin-bottom:8px}
+#jumpBtn{position:absolute;right:72px;bottom:34px;z-index:4;min-height:0;padding:5px 10px;font-size:12.5px;font-weight:600;border-color:#2fb8ff;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 #cdown{position:absolute;right:3px;width:58px;z-index:4;text-align:center;font:600 11.5px "Roboto Mono",monospace;color:#fff;padding:1px 0;border-radius:2px;pointer-events:none}
 #clock{position:absolute;right:70px;top:8px;z-index:3;font:12px "Roboto Mono",monospace;color:var(--mute);pointer-events:none}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
@@ -122,6 +123,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <button id="orBtn" title="High, low and midpoint of the first 15-minute candle">Opening range</button>
       <button id="orbBtn" aria-pressed="false" title="Marks the ORB video setup step by step: breakout with a gap, retest, then the engulfing candle to enter on">ORB setup</button>
       <button id="indBtn">Indicators ▾</button>
+      <button id="autoBtn" title="Jump back to the current price: latest candles in view and the price scale fitted again (A key)">⤓ Auto</button>
       <button id="rulerBtn" aria-pressed="false" title="Measure: click a start and an end point. Shift + click works too. Esc clears it.">📏 Measure</button>
     </div>
     <div id="chart"><div id="legend"></div><div id="clock"></div><div class="msg">Press <b>New random day</b> to start.</div></div>
@@ -132,7 +134,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <span class="grow"></span>
       <button id="revealBtn">Reveal date</button>
     </div>
-    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it. <b>ORB setup</b> marks the video's setup on 5-minute candles: a close outside the opening range that leaves a gap, the retest, then the engulfing candle to enter on (arrow), with the stop at the swing and a 2R target. It only uses finished candles, so it never peeks ahead.</p>
+    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min, A = jump back to the current price (the ⤓ Auto button). Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it. <b>ORB setup</b> marks the video's setup on 5-minute candles: a close outside the opening range that leaves a gap, the retest, then the engulfing candle to enter on (arrow), with the stop at the swing and a 2R target. It only uses finished candles, so it never peeks ahead.</p>
   </div>
   <aside>
     <div class="card">
@@ -219,6 +221,10 @@ function initChart(){
       const b=$('rrSeg').querySelector('[data-r="2"]');if(b)b.click();
       toast(`Stop ${d.toFixed(1)} pts (at the swing) and 2R target set. Press ${side} to place it.`)}});
   orb.setOn(LV.orb);
+  // floating "jump to price" button, shown when the latest candle is off screen or the price scale was dragged
+  const jb=document.createElement('button');jb.id='jumpBtn';jb.hidden=true;jb.textContent='⤓ Jump to price';jb.title='Back to the current price (A key)';jb.onclick=e=>{e.stopPropagation();jumpToPrice()};box.appendChild(jb);
+  chart.timeScale().subscribeVisibleLogicalRangeChange(()=>requestAnimationFrame(jumpState));
+  for(const ev of['mouseup','wheel','touchend','dblclick'])box.addEventListener(ev,()=>setTimeout(jumpState,50),{passive:true});
   ST.cdEl=document.createElement('div');ST.cdEl.id='cdown';ST.cdEl.title='Time until this candle closes';box.appendChild(ST.cdEl);
 }
 // chart time = UK wall clock, so the axis reads UK time
@@ -259,6 +265,21 @@ function draw(full){
   drawLines();quote();clock();zones();
   if(full)chart.timeScale().scrollToRealTime();
 }
+// Auto: latest candles back in view (keeps the zoom unless it's very zoomed out) and the price scale fits the price again
+function jumpToPrice(){
+  if(!chart||!ST.drawn||!ST.drawn.length)return;const ts=chart.timeScale(),n=ST.drawn.length,r=ts.getVisibleLogicalRange(),w=r?Math.min(Math.max(r.to-r.from,40),160):100;
+  chart.priceScale('right').applyOptions({autoScale:true});
+  ts.setVisibleLogicalRange({from:n-1-(w-25),to:n-1+25});requestAnimationFrame(jumpState);
+}
+function jumpState(){
+  const jb=$('jumpBtn');if(!jb||!chart||!ST.drawn||!ST.drawn.length){if(jb)jb.hidden=true;return}
+  const r=chart.timeScale().getVisibleLogicalRange(),n=ST.drawn.length,auto=chart.priceScale('right').options().autoScale;
+  const p=price(),y=p==null?null:candles.priceToCoordinate(p),h=$('chart').clientHeight;
+  const off=!r||n-1>r.to||n-1<r.from||!auto||y==null||y<0||y>h-28;
+  jb.hidden=!off;$('autoBtn').setAttribute('aria-pressed',!off);
+}
+document.addEventListener('keydown',e=>{if((e.key==='a'||e.key==='A')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/INPUT|SELECT|TEXTAREA/.test(document.activeElement&&document.activeElement.tagName)){e.preventDefault();jumpToPrice()}});
+$('autoBtn').onclick=()=>jumpToPrice();
 function setLine(k,price,color,title,style){if(lines[k]){candles.removePriceLine(lines[k]);delete lines[k]}if(price==null)return;lines[k]=candles.createPriceLine({price,color,lineWidth:k==='entry'||k==='stop'||k==='target'||k==='order'?2:1,lineStyle:style??2,axisLabelVisible:true,title})}
 function drawLines(){
   const on=LV.or&&ST.orHi!=null;
@@ -283,7 +304,7 @@ function countdown(){
   el.hidden=false;el.textContent=(rem>=3600?Math.floor(rem/3600)+':':'')+String(Math.floor(rem%3600/60)).padStart(rem>=3600?2:2,'0')+':'+String(rem%60).padStart(2,'0');
   el.style.top=(y+11)+'px';el.style.background=up?'var(--up)':'var(--down)';
 }
-function clock(){countdown();const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
+function clock(){countdown();jumpState();const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
   $('dayLbl').textContent=ST.revealed?`${ST.D.name} · ${nice(ST.D.date)}`:`${ST.D.name} · mystery day`}
 
 /* ---------- loading a day ---------- */
