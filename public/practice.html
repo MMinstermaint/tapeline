@@ -157,6 +157,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
     <div class="card" id="posCard" hidden style="margin-top:12px">
       <h2 id="posTitle">Your bet</h2>
       <dl class="calc" id="posInfo" style="border:0;margin:0;padding:0"></dl>
+      <div class="f" id="trailRow" style="margin-top:8px"><span id="trailLbl">Trail distance (points)</span><div class="in"><button id="trailMinus" title="Tighter">−</button><input id="trailAdj" inputmode="decimal" style="text-align:center"><button id="trailPlus" title="Looser">+</button></div></div>
       <div class="mk" style="margin-top:10px"><button id="beBtn">Stop to breakeven</button><button id="trailBtn">Trail stop</button><button id="closeBtn" class="pri">Close now</button></div>
     </div>
   </aside>
@@ -388,7 +389,10 @@ function zoneInit(box){
       drawLines();zones();if(ST.pos)posInfo();else showPos();return}
     box.style.cursor=near(Y(e))?'ns-resize':''},true);
   box.addEventListener('mousedown',e=>{if(e.button||e.shiftKey||e.altKey)return;const k=near(Y(e));if(!k)return;e.preventDefault();e.stopPropagation();drag=k;stop();chart.applyOptions({handleScroll:false,handleScale:false})},true);
-  window.addEventListener('mouseup',()=>{if(!drag)return;const T=ST.pos||ST.order;drag=null;chart.applyOptions({handleScroll:true,handleScale:true});if(T)toast(`${ST.order&&!ST.pos?'Order at '+lvl(T.level)+' · ':''}Stop ${lvl(T.stop)}${T.target!=null?' · target '+lvl(T.target):''}`)});
+  window.addEventListener('mouseup',()=>{if(!drag)return;const T=ST.pos||ST.order;
+    // a dragged trailing stop keeps trailing from where you left it
+    if(drag==='stop'&&ST.pos&&T.trail){const ex=exitNow(T),d=Math.round(Math.abs(ex-T.stop)*10)/10;if(d>0){T.trail.pts=d;$('trailAdj').value=d;T.best=ex;T.trailed=true;drag=null;chart.applyOptions({handleScroll:true,handleScale:true});showPos();toast(`Trailing stop moved to ${lvl(T.stop)}: now trails ${d} pts behind the price`);return}}
+    drag=null;chart.applyOptions({handleScroll:true,handleScale:true});if(T)toast(`${ST.order&&!ST.pos?'Order at '+lvl(T.level)+' · ':''}Stop ${lvl(T.stop)}${T.target!=null?' · target '+lvl(T.target):''}`)});
 }
 
 /* ---------- pretend orders ---------- */
@@ -452,11 +456,30 @@ function closePos(why,at){
   event(`Closed (${why}) at ${lvl(exit)}: ${pts(pt)} pts, ${gbp(pnl,true)}`);
 }
 $('closeBtn').onclick=()=>{if(ST.order&&!ST.pos){ST.order=null;showPos();drawLines();toast('Order cancelled');return}closePos('closed by you')};
-$('trailBtn').onclick=()=>{const P=ST.pos;if(!P)return;if(P.trail){P.trail=null;toast('Trailing stopped. The stop stays where it is.')}else{P.trail={start:0,pts:num('trailPts')||+P.dist.toFixed(1)};P.best=P.side==='BUY'?price()-ST.D.spread/2:price()+ST.D.spread/2;toast(`Stop now trails ${P.trail.pts} pts behind the best price`)}showPos()};
+$('trailBtn').onclick=()=>{const P=ST.pos;if(!P)return;if(P.trail){P.trail=null;toast('Trailing stopped. The stop stays where it is.')}else{P.trail={start:0,pts:num('trailAdj')||+P.dist.toFixed(1)};P.best=exitNow(P);toast(`Stop now trails ${P.trail.pts} pts behind the best price`)}showPos()};
+// the price an open bet could be closed at right now
+function exitNow(P){const p=price(),sp=ST.D.spread;return P.side==='BUY'?p-sp/2:p+sp/2}
+// change how far the trailing stop sits behind the price (like amending a trailing stop at IG: the stop is reset to
+// that distance from the current price, tighter or looser, and trails from there). Not trailing yet: just stored.
+function setTrail(v){
+  const P=ST.pos;if(!P)return;v=Math.round(v*10)/10;if(!(v>0)){toast('Trail distance must be above 0');showPos();return}
+  if(!P.trail){$('trailAdj').value=v;return}
+  P.trail.pts=v;$('trailAdj').value=v;const L=P.side==='BUY',ex=exitNow(P),started=!P.trail.start||P.trailed||(L?P.best-P.entry:P.entry-P.best)>=P.trail.start*P.dist;
+  if(started){P.best=ex;P.stop=Math.round((L?ex-v:ex+v)*10)/10;P.trailed=true;drawLines();zones()}
+  showPos();toast(started?`Trailing ${v} pts behind the price · stop now ${lvl(P.stop)}`:`Will trail ${v} pts behind once it starts`);check();
+}
+const trailStep=()=>ST.D&&ST.D.market==='us500'?1:5;
+$('trailMinus').onclick=()=>{const v=num('trailAdj')||(ST.pos?ST.pos.dist:10);setTrail(Math.max(1,v-trailStep()))};
+$('trailPlus').onclick=()=>setTrail((num('trailAdj')||(ST.pos?ST.pos.dist:10))+trailStep());
+$('trailAdj').addEventListener('change',()=>setTrail(num('trailAdj')));
+$('trailAdj').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('trailAdj').blur()}});
 $('beBtn').onclick=()=>{if(!ST.pos)return;ST.pos.stop=ST.pos.entry;drawLines();posInfo();toast('Stop moved to breakeven')};
 function showPos(){zones();const P=ST.pos,O=ST.order;$('posCard').hidden=!P&&!O;
+  $('trailRow').hidden=!P;
   if(O&&!P){$('posTitle').textContent='Order waiting';$('beBtn').hidden=true;$('trailBtn').hidden=true;$('closeBtn').textContent='Cancel order';$('posInfo').innerHTML=`<dt>${O.side==='BUY'?'Buy':'Sell'} when price reaches</dt><dd>${lvl(O.level)}</dd><dt>Size</dt><dd>£${O.size.toFixed(2)}/pt</dd><dt>Stop</dt><dd>${lvl(O.stop)}</dd><dt>Target</dt><dd>${lvl(O.target)}</dd>`;return}
-  if(!P)return;$('posTitle').textContent='Your bet';$('beBtn').hidden=false;$('trailBtn').hidden=false;$('trailBtn').textContent=P.trail?'Stop trailing':'Trail stop';$('closeBtn').textContent='Close now';posInfo()}
+  if(!P)return;$('posTitle').textContent='Your bet';$('beBtn').hidden=false;$('trailBtn').hidden=false;$('trailBtn').textContent=P.trail?'Stop trailing':'Trail stop';
+  $('trailLbl').textContent=P.trail?'Trailing stop distance (points): − tighter, + looser':'Trail distance (points), then press Trail stop';
+  if(document.activeElement!==$('trailAdj'))$('trailAdj').value=P.trail?P.trail.pts:(+$('trailAdj').value>0&&ST.trailFor===P.id?$('trailAdj').value:+P.dist.toFixed(1));ST.trailFor=P.id;$('closeBtn').textContent='Close now';posInfo()}
 function posInfo(){const P=ST.pos;if(!P)return;const p=price(),sp=ST.D.spread,x=P.side==='BUY'?p-sp/2:p+sp/2,pt=P.side==='BUY'?x-P.entry:P.entry-x;
   $('posInfo').innerHTML=`<dt>${P.side==='BUY'?'Bought':'Sold'}</dt><dd>£${P.size.toFixed(2)}/pt at ${lvl(P.entry)}</dd><dt>Stop</dt><dd>${lvl(P.stop)}${P.trail?` <span class="help">trailing ${P.trail.pts} pts${P.trail.start&&!P.trailed?' from +'+P.trail.start+'R':''}</span>`:''}</dd><dt>Target</dt><dd>${lvl(P.target)}</dd><dt>Now</dt><dd class="${pt>=0?'pos':'neg'}">${pts(pt)} pts · ${gbp(pt*P.size,true)}${P.risk?' · '+(pt*P.size/P.risk).toFixed(2)+'R':''}</dd>`}
 function endOfDay(){stop();if(ST.pos)closePos('end of day');ST.order=null;showPos();drawLines();ST.revealed=true;clock();renderLog();
