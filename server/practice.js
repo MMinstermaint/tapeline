@@ -63,7 +63,14 @@ function startPractice({ getSettings, dataDir, log }) {
     const prevDay = prevDays[prevDays.length - 1];
     const prev = prevDay ? raw.filter(b => etDay(b.t) === prevDay && etMin(b.t) >= 570 && etMin(b.t) < 960) : [];
     const conv = b => ({ time: b.t / 1000, open: +(b.o * M.mult).toFixed(2), high: +(b.h * M.mult).toFixed(2), low: +(b.l * M.mult).toFixed(2), close: +(b.c * M.mult).toFixed(2), volume: b.v });
-    const res = { market: mk, name: M.name, spread: M.spread, date, prevDate: prevDay || null, prev: prev.map(conv), bars: todays.map(conv) };
+    // 20-day trend for the ORB setup helper: the day before's close vs the average of the 20 closes before the day
+    let trend = null;
+    try {
+      const j = await get(`${DATA}/v2/stocks/bars?symbols=${M.sym}&timeframe=1Day&start=${new Date(d0 - 45 * 864e5).toISOString()}&end=${d0.toISOString()}&limit=100&adjustment=split&feed=${feed()}`);
+      const c = ((j.bars || {})[M.sym] || []).map(b => b.c);
+      if (c.length >= 20) { const a = c.slice(-20).reduce((x, y) => x + y, 0) / 20, p = c[c.length - 1]; trend = { dir: p > a ? 1 : -1, prevClose: +(p * M.mult).toFixed(2), avg20: +(a * M.mult).toFixed(2) }; }
+    } catch { /* trend is optional */ }
+    const res = { market: mk, name: M.name, spread: M.spread, date, prevDate: prevDay || null, prev: prev.map(conv), bars: todays.map(conv), trend };
     cache.set(key, res); if (cache.size > 12) cache.delete(cache.keys().next().value);
     return res;
   }

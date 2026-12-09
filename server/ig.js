@@ -201,6 +201,24 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
     return { bars: hist[k].bars, allowance: hist[k].allowance };
   }
 
+  // 20-day trend for the ORB setup helper: last finished daily close vs the average of the last 20 daily closes.
+  // About 22 points of IG's weekly price allowance per market, fetched at most every 6 hours.
+  async function trend(epic) {
+    const k = epic + ':day', D = hist[k];
+    if (!D || Date.now() - D.at > 6 * 3600e3) {
+      try {
+        const { j } = await call('GET', `/prices/${encodeURIComponent(epic)}?resolution=DAY&max=22&pageSize=0`, { version: 3 });
+        hist[k] = { at: Date.now(), bars: toBars(j.prices).map(b => ({ time: b.time, close: b.close })) };
+        saveHist();
+      } catch (e) { log('IG daily prices: ' + e.message); if (!D) return { trend: null }; }
+    }
+    // today's unfinished daily candle doesn't count
+    const c = hist[k].bars.filter(b => b.time < Date.now() / 1000 - 20 * 3600).map(b => b.close);
+    if (c.length < 20) return { trend: null };
+    const avg = c.slice(-20).reduce((a, b) => a + b, 0) / 20, prev = c[c.length - 1];
+    return { trend: { dir: prev > avg ? 1 : -1, prevClose: prev, avg20: +avg.toFixed(2) } };
+  }
+
   async function positions() {
     const { j } = await call('GET', '/positions', { version: 2 });
     return (j.positions || []).map(({ position: p, market: m }) => ({
@@ -288,6 +306,7 @@ function startIg({ getSettings, saveSettings, dataDir, log }) {
       if (p === '/api/ig/market') return json(res, 200, await market(q('epic'))), true;
       if (p === '/api/ig/quote') return json(res, 200, await quote(q('epic'))), true;
       if (p === '/api/ig/bars') return json(res, 200, await bars(q('epic'))), true;
+      if (p === '/api/ig/trend') return json(res, 200, await trend(q('epic'))), true;
       if (p === '/api/ig/positions') return json(res, 200, { positions: await positions() }), true;
       if (p === '/api/ig/transactions') return json(res, 200, { rows: await transactions(+q('from') || 0) }), true;
       if (req.method !== 'POST') return json(res, 405, { error: 'method' }), true;

@@ -120,6 +120,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <span class="grow"></span>
       <span class="mk" id="tf"><button data-m="1">1m</button><button data-m="5" aria-pressed="true">5m</button><button data-m="15">15m</button></span>
       <button id="orBtn" title="High, low and midpoint of the first 15-minute candle">Opening range</button>
+      <button id="orbBtn" aria-pressed="false" title="Marks the ORB video setup step by step: breakout with a gap, retest, then the engulfing candle to enter on">ORB setup</button>
       <button id="indBtn">Indicators ▾</button>
       <button id="rulerBtn" aria-pressed="false" title="Measure: click a start and an end point. Shift + click works too. Esc clears it.">📏 Measure</button>
     </div>
@@ -131,7 +132,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <span class="grow"></span>
       <button id="revealBtn">Reveal date</button>
     </div>
-    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it.</p>
+    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min. Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it. <b>ORB setup</b> marks the video's setup on 5-minute candles: a close outside the opening range that leaves a gap, the retest, then the engulfing candle to enter on (arrow), with the stop at the swing and a 2R target. It only uses finished candles, so it never peeks ahead.</p>
   </div>
   <aside>
     <div class="card">
@@ -166,6 +167,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="chart-tools.js"></script>
+<script src="orb-setup.js"></script>
 <script>
 'use strict';
 try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
@@ -186,11 +188,11 @@ const hhmm=(s,tz)=>new Date(s*1000).toLocaleTimeString('en-GB',{hour:'2-digit',m
 const nice=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
 
 /* state: D = the day; i = how many of today's minute bars are fully shown; s = step inside the next bar (0-3) */
-const LV=Object.assign({vwap:true,or:true,pd:false,pm:false},LS.get('tlp-lv',{}));
+const LV=Object.assign({vwap:true,or:true,pd:false,pm:false,orb:false},LS.get('tlp-lv',{}));
 const ST={D:null,i:0,s:0,tf:LS.get('tlp-tf',5),playing:false,timer:null,pos:null,order:null,pick:false,revealed:false,orHi:null,orLo:null,log:[],sess:null};
 
 /* ---------- chart ---------- */
-let chart,candles,vwapS,tools;const lines={};
+let chart,candles,vwapS,tools,orb;const lines={};
 function initChart(){
   const L=window.LightweightCharts,box=$('chart');const m=box.querySelector('.msg');if(m)m.remove();
   const c=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.appendChild(e);const r=getComputedStyle(e).color;e.remove();return r}; // resolves light-dark() colours, which the chart can't read
@@ -208,6 +210,15 @@ function initChart(){
     extraMenu:'<hr>'+[['vwap','VWAP'],['pd','Previous day high / low / close'],['pm','Pre-market high / low']].map(([k,n])=>`<label><input type="checkbox" data-lv="${k}" ${LV[k]?'checked':''}> <i class="pn"></i>${n}</label>`).join(''),
     onMenu:pop=>pop.querySelectorAll('[data-lv]').forEach(c=>c.onchange=()=>{LV[c.dataset.lv]=c.checked;LS.set('tlp-lv',LV);draw(true)})});
   zoneInit(box);
+  // ORB video setup: marks on 5-minute candles, placed on the matching candle of the chart's timeframe
+  orb=OrbSetup.attach({chart,candles,box,lvl,
+    toChart:(t,k)=>ST.tf===1?ct(k==='gap0'?t:t+240):ST.tf===15?ct(Math.floor(t/900)*900):ct(t),
+    onUse:(risk,side,e)=>{const p=price();if(p==null)return;const d=Math.abs(p-e.stop);
+      if(side==='BUY'?p<=e.stop:p>=e.stop){toast('Price is already past the setup stop.');return}
+      $('stopPts').value=d.toFixed(1);$('stopPts').dispatchEvent(new Event('input'));$('stopPts').dispatchEvent(new Event('change'));
+      const b=$('rrSeg').querySelector('[data-r="2"]');if(b)b.click();
+      toast(`Stop ${d.toFixed(1)} pts (at the swing) and 2R target set. Press ${side} to place it.`)}});
+  orb.setOn(LV.orb);
   ST.cdEl=document.createElement('div');ST.cdEl.id='cdown';ST.cdEl.title='Time until this candle closes';box.appendChild(ST.cdEl);
 }
 // chart time = UK wall clock, so the axis reads UK time
@@ -240,6 +251,7 @@ function draw(full){
   if(full){ST.drawn=[...agg(D.prev,tf),...agg(today,tf)].map(toC);candles.setData(ST.drawn)}
   else if(today.length){const t0=Math.floor(today[today.length-1].time/(tf*60))*tf*60,c=toC(agg(today.filter(b=>b.time>=t0),tf)[0]);c.volume=today.filter(b=>b.time>=t0).reduce((a,b)=>a+b.volume,0);candles.update(c);const L=ST.drawn,l=L[L.length-1];if(l&&l.time===c.time)L[L.length-1]=c;else L.push(c)}
   if(tools)tools.update();
+  if(orb&&LV.orb)orb.update(today,{now:nowSec(),bias:D.trend?D.trend.dir:0,tf});
   // VWAP from the 09:30 New York open, with real volume
   if(LV.vwap){let pv=0,vv=0;const m=new Map();for(const b of today){if(etMin(b.time)<570)continue;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;if(vv)m.set(ct(Math.floor(b.time/(tf*60))*tf*60),pv/vv)}
     vwapS.setData([...m].map(([time,value])=>({time,value})))}
@@ -296,6 +308,7 @@ $('dateBtn').onclick=()=>{const d=$('dateIn').value;if(!d){toast('Pick a date fi
 $('revealBtn').onclick=()=>{if(!ST.D)return;ST.revealed=true;clock();renderLog()};
 $('mkSel').value=LS.get('tlp-mk','us500');$('mkSel').onchange=()=>LS.set('tlp-mk',$('mkSel').value);
 
+$('orbBtn').setAttribute('aria-pressed',LV.orb);$('orbBtn').onclick=()=>{LV.orb=!LV.orb;LS.set('tlp-lv',LV);$('orbBtn').setAttribute('aria-pressed',LV.orb);if(orb){orb.setOn(LV.orb);if(ST.D)draw(false)}};
 $('orBtn').setAttribute('aria-pressed',LV.or);$('orBtn').onclick=()=>{LV.or=!LV.or;LS.set('tlp-lv',LV);$('orBtn').setAttribute('aria-pressed',LV.or);drawLines()};
 /* ---------- time moves on ---------- */
 // one step = a quarter of a minute bar. Returns false at the end of the day.
