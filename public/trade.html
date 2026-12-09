@@ -126,11 +126,12 @@ td input{width:90px;min-height:30px;padding:3px 6px}
       <button id="orBtn" aria-pressed="true" title="High, low and midpoint of the opening candle">Opening range</button>
       <select id="orSel" title="Which opening range"><option value="us15" selected>US open, 15 min</option><option value="us5">US open, 5 min</option><option value="us30">US open, 30 min</option><option value="uk15">UK open, 15 min</option></select>
       <button id="vwapBtn" aria-pressed="true">VWAP</button>
+      <button id="orbBtn" aria-pressed="false" title="Marks the ORB video setup on 5-minute candles: breakout with a gap, retest, then the engulfing candle to enter on">ORB setup</button>
       <button id="indBtn">Indicators ▾</button>
       <button id="rulerBtn" aria-pressed="false" title="Measure: click a start and an end point. Shift + click works too. Esc clears it.">📏 Measure</button>
     </div>
     <div id="chart"><div id="legend"></div><div id="chartNote" hidden></div><div class="msg">Loading…</div></div>
-    <p class="help">Measure: click 📏 (or hold Shift) and click two points. Prices are IG's mid price, so the chart matches what you bet on. Times are UK time. Drag a position's stop or target line on the chart to move it (you'll be asked to confirm). VWAP uses IG's tick counts, as there's no real volume on index bets.</p>
+    <p class="help">Measure: click 📏 (or hold Shift) and click two points. Prices are IG's mid price, so the chart matches what you bet on. Times are UK time. Drag a position's stop or target line on the chart to move it (you'll be asked to confirm). VWAP uses IG's tick counts, as there's no real volume on index bets. <b>ORB setup</b> marks the ORB video's setup on 5-minute candles from the US open (14:30 UK): a close outside the opening range that leaves a gap, the retest, then the engulfing candle to enter on, with the stop at the swing and a 2R target.</p>
   </div>
   <aside>
     <div class="card">
@@ -157,6 +158,7 @@ td input{width:90px;min-height:30px;padding:3px 6px}
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="chart-tools.js"></script>
+<script src="orb-setup.js"></script>
 <script>
 'use strict';
 try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
@@ -216,11 +218,11 @@ async function setMarket(epic){
   if(!epic)return;ST.epic=epic;LS.set('tlt-epic',epic);ST.bars=[];ST.q=null;
   $('presets').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.epic===epic));
   try{ST.mkt=await api('market?epic='+encodeURIComponent(epic));$('mName').textContent=ST.mkt.name+(ST.mkt.expiry==='DFB'?' (daily)':'')}catch(e){toast(e.message);return}
-  await loadBars();pollQuote();
+  await loadBars();pollQuote();loadTrend();
 }
 
 /* ---------- chart ---------- */
-let chart,candles,vwapS,orHi,orLo,orMid,tools;const lines=new Map();
+let chart,candles,vwapS,orHi,orLo,orMid,tools,orb;const lines=new Map();
 function initChart(){
   const L=window.LightweightCharts,box=$('chart');box.querySelector('.msg').remove();
   const c=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.appendChild(e);const r=getComputedStyle(e).color;e.remove();return r}; // resolves light-dark() colours, which the chart can't read
@@ -236,7 +238,19 @@ function initChart(){
   for(const id of ['risk','stopPts'])$(id).addEventListener('input',calc);
   tools=ChartTools({chart,candles,box,menu:$('indBtn'),ruler:$('rulerBtn'),store:'tlt-ind',getBars:()=>agg(ST.bars,ST.tf).map(b=>({...b,time:ukSec(b.time)})),getStake:()=>ST.pending&&ST.pending.size||null});
   dragInit(box);
+  // ORB video setup (US open, 5-minute candles), placed on the matching candle of the chart's timeframe
+  orb=OrbSetup.attach({chart,candles,box,lvl,
+    toChart:(t,k)=>ST.tf===1?ukSec(k==='gap0'?t:t+240):ukSec(t),
+    onUse:(risk,side,e)=>{const q=ST.q;if(!q||q.bid==null){toast('Waiting for a price.');return}
+      const d=side==='BUY'?q.offer-e.stop:e.stop-q.bid;if(!(d>0)){toast('Price is already past the setup stop.');return}
+      $('stopPts').value=d.toFixed(1);$('stopPts').dispatchEvent(new Event('input'));$('stopPts').dispatchEvent(new Event('change'));
+      const b=$('rrSeg').querySelector('[data-r="2"]');if(b)b.click();
+      toast(`Stop ${d.toFixed(1)} pts (at the swing) and 2R target set. Press ${side} to check and place it.`)}});
+  orb.setOn(LS.get('tlt-orb',false));
 }
+function orbUpd(){if(orb&&orb.isOn())orb.update(ST.bars,{now:ST.last?Infinity:Date.now()/1000,bias:ST.trend?ST.trend.dir:0,tf:ST.tf})}
+// the 20-day trend for the ORB setup (IG daily prices, about 22 points of the weekly allowance per market)
+async function loadTrend(){if(!orb||!orb.isOn()||!ST.epic||ST.trendFor===ST.epic)return;const e=ST.epic;ST.trendFor=e;ST.trend=null;try{const r=await api('trend?epic='+encodeURIComponent(e));if(e===ST.epic){ST.trend=r.trend;orbUpd()}}catch(err){ST.trendFor=null}}
 async function loadBars(){
   try{const r=await api('bars?epic='+encodeURIComponent(ST.epic));ST.bars=r.bars||[];ST.last=!!r.last;const n=$('chartNote');if(r.last&&ST.bars.length){n.hidden=false;n.textContent='Market closed: showing the last session ('+new Date(ST.bars[ST.bars.length-1].time*1000).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'Europe/London'})+')'}else if(!ST.bars.length){n.hidden=false;n.textContent='No price history from IG yet'}else n.hidden=true;drawBars(true)}catch(e){toast(e.message)}
 }
@@ -248,7 +262,7 @@ function drawBars(fit){
   let pv=0,vv=0,day=null;const us=/US|Wall/i.test(ST.mkt&&ST.mkt.name||'');const vw=[];
   for(const b of bars){const d=dayOf(b.time,'Europe/London');if(d!==day){day=d;pv=0;vv=0}if(us&&minOf(b.time,'America/New_York')<570)continue;const v=Math.max(1,b.volume);pv+=(b.high+b.low+b.close)/3*v;vv+=v;vw.push({time:ukSec(b.time),value:pv/vv})}
   vwapS.setData($('vwapBtn').getAttribute('aria-pressed')==='true'?vw:[]);
-  drawOR();drawLines();if(tools)tools.update();
+  drawOR();drawLines();if(tools)tools.update();orbUpd();
   if(fit)chart.timeScale().fitContent();
 }
 function drawOR(){
@@ -264,6 +278,7 @@ function drawOR(){
 }
 $('tf').querySelectorAll('button').forEach(b=>b.onclick=()=>{ST.tf=+b.dataset.m;$('tf').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));drawBars(true)});
 $('orSel').onchange=()=>drawOR();
+$('orbBtn').setAttribute('aria-pressed',LS.get('tlt-orb',false));$('orbBtn').onclick=()=>{const on=$('orbBtn').getAttribute('aria-pressed')!=='true';$('orbBtn').setAttribute('aria-pressed',on);LS.set('tlt-orb',on);if(orb){orb.setOn(on);orbUpd();loadTrend()}};
 $('vwapBtn').onclick=()=>{const on=$('vwapBtn').getAttribute('aria-pressed')!=='true';$('vwapBtn').setAttribute('aria-pressed',on);drawBars()};
 
 /* ---------- live price ---------- */
@@ -282,7 +297,7 @@ function showQuote(){
 function liveBar(q){
   if(q.status!=='TRADEABLE'||q.bid==null)return;const px=(q.bid+q.offer)/2,m=Math.floor(q.t/60000)*60,l=ST.bars[ST.bars.length-1];
   if(l&&l.time===m){l.high=Math.max(l.high,px);l.low=Math.min(l.low,px);l.close=px;l.volume++}else if(!l||m>l.time)ST.bars.push({time:m,open:px,high:px,low:px,close:px,volume:1});
-  const b=agg(ST.bars.slice(-ST.tf*2),ST.tf).pop();if(b&&chart){candles.update({time:ukSec(b.time),open:b.open,high:b.high,low:b.low,close:b.close});if(tools)tools.update()}
+  const b=agg(ST.bars.slice(-ST.tf*2),ST.tf).pop();if(b&&chart){candles.update({time:ukSec(b.time),open:b.open,high:b.high,low:b.low,close:b.close});if(tools)tools.update();orbUpd()}
 }
 setInterval(()=>{if(ST.epic&&!document.hidden)loadBars()},60000);
 
