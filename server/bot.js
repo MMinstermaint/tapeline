@@ -38,6 +38,8 @@ const DEFAULTS = {
   beAtR: 1,                            // move the stop to breakeven at this many R up (trailing modes)
   flatET: 0,                           // sell everything at this New York minute (0 = 10 minutes before the session ends)
   fx: 0,                               // US dollars per £ (0 = today's rate, looked up)
+  posPct: 0,                           // size each trade as this % of the paper account's equity, so it compounds (0 = off)
+  lossPct: 0,                          // stop for the day after losing this % of the account (0 = use the $ limit)
   pillars: 0,                          // 0 = every stock rule must pass; 3 = any 3 of the 5 pillars (price, up %, rel vol, float, news)
   preChg: 0,                           // up % needed in pre-market (0 = same as in regular hours)
 };
@@ -128,7 +130,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
     return fxs.rate;
   }
   const fx = () => { const c = cfg(); return c.fx > 0 ? c.fx : fxs.rate; };
-  const lossLimit = c => c.maxLossGbp > 0 ? c.maxLossGbp * fx() : c.maxLoss;
+  const equity = () => st.account && +st.account.equity > 0 ? +st.account.equity : null;
+  const lossLimit = c => c.maxLossGbp > 0 ? c.maxLossGbp * fx() : c.lossPct > 0 && equity() ? equity() * c.lossPct / 100 : c.maxLoss;
   const logs = [];
   const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log(label + ': ' + msg); };
   const st = { orders: [], positions: [], account: null, clock: null, error: '', at: 0, busy: new Set(), lastPnl: 0 };
@@ -300,7 +303,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
     // target: the strategy's own (one unit above the cross), or a reward:risk multiple of the distance to the stop
     const target = rnd(Math.max(c.targetR > 0 ? entry + c.targetR * dist : d.target, entry + 2 * tick(entry)), 1);
     if (!(dist > 0) || dist / entry > c.maxStopPct / 100) return note(`${sym} ${said} but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
-    const qty = c.posGbp > 0 ? Math.floor(c.posGbp * fx() / entry) : Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
+    if (c.posPct > 0 && !equity()) return note(`${sym} ${said} but skipped: couldn't read the account size`, 'skip');
+    const qty = c.posPct > 0 ? Math.floor(equity() * c.posPct / 100 / entry) // compounding: a % of the account
+      : c.posGbp > 0 ? Math.floor(c.posGbp * fx() / entry) : Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
     if (qty < 1) return note(`${sym} ${said} but skipped: ${c.posGbp > 0 ? 'position too small for one share' : 'risk too small for one share'}`, 'skip');
     const trailing = c.trail === 'half' || c.trail === 'trail';
     const id = TAG + sym + '-' + Date.now() + (ext ? '-e' : '') + (trailing || ext ? `-r${+dist.toFixed(4)}-t${target}-m${{ half: 'h', trail: 't' }[c.trail] || 'f'}` : '');
@@ -318,7 +323,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
         news: s.news ? { text: s.news.text, t: s.news.t, cat: s.news.cat, source: s.news.source } : null };
       saveReasons();
     }
-    note(`${d.buyNote || '9 EMA crossed VWAP'} on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (${c.posGbp > 0 ? `£${Math.round(qty * entry / fx())} position, ` : ''}risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
+    note(`${d.buyNote || '9 EMA crossed VWAP'} on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (${c.posPct > 0 ? `$${Math.round(qty * entry)} position = ${c.posPct}% of the account, ` : c.posGbp > 0 ? `£${Math.round(qty * entry / fx())} position, ` : ''}risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
     st.orders.unshift(o);
     // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
     setTimeout(async () => {
