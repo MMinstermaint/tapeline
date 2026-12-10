@@ -3,8 +3,9 @@
 // (trb-, trbx-, trbs-) on the same Alpaca PAPER account, its own page (/ross) and its own backtest.
 //
 // The rules, as Joshua confirmed them (2026-12-10):
-//  Stocks: $1-$20, up 10%+ on the day (20%+ in pre-market), relative volume 5x+, float under 20M,
-//          news in the last 24 hours, and one of the top 5 % gainers right now.
+//  Stocks: one of the top 5 % gainers right now, meeting at least 3 of the 5 pillars (Joshua, 2026-12-10):
+//          $1-$20 (always), up 10%+ on the day (20%+ in pre-market), relative volume 5x+, float under 20M,
+//          news in the last 24 hours.
 //  Entry:  after a strong move up, 1-3 candles pull back on lighter volume; buy when price breaks the
 //          high of the last pullback candle (the first candle to make a new high), with MACD positive
 //          (MACD line above its signal line). 1 minute candles.
@@ -27,6 +28,7 @@ const DEFAULTS = {
   minPrice: 1, maxPrice: 20, minChg: 10, minRv: 5, maxFloat: 20, needNews: true, topGainers: 5, maxSpread: 2,
   candle: 1, stopAt: 'own', trail: 'half', targetR: 2, beAtR: 2, timeStopMins: 5,
   maxStopPct: 50, maxStopCents: 30,
+  pillars: 3, preChg: 20,                // any 3 of the 5 pillars (price, up %, rel vol, float, news); 20%+ up counts in pre-market
 };
 
 // MACD (12, 26, 9) on candle closes; adds .macd and .sig to each candle
@@ -94,7 +96,6 @@ function makeStrategies(getCfg) {
         const price = s.price;
         if (!(price > d.trigger)) return { skip: 'waiting for the break' };
         if (price - d.entry > RULES.chase * d.risk) return { skip: 'already ran past the entry' };
-        if (s.prev && mins < 570 && (price / s.prev - 1) * 100 < 20) return { skip: 'pre-market: up less than 20%' };
         return { entry: Math.max(price, d.entry), stop: d.stop, target: d.entry + 2 * d.risk, unit: d.risk,
           said: 'set up a micro pullback', buyNote: 'Micro pullback broke out',
           why: { peak: d.peak, pullLow: d.low, pullback: d.pullback, surge: d.surge, macd: d.macd, sig: d.sig, trigger: d.trigger, candles: 1 } };
@@ -125,21 +126,32 @@ const etDay = ms => new Date(ms + etOff(ms)).toISOString().slice(0, 10);
 const etMin = ms => Math.floor(((ms + etOff(ms)) % 864e5) / 60e3);
 const nyUtc = (day, min) => { const noon = Date.parse(day + 'T12:00:00Z'); return Date.parse(day + 'T00:00:00Z') + min * 60e3 - etOff(noon); };
 
-const VARIANTS = [
-  { id: 'main', name: 'Your rules', main: true },
-  { id: 'top10', name: 'Top 10 gainers instead of top 5', top: 10 },
-  { id: 'noNews', name: 'No news needed', news: false },
-  { id: 'noFloat', name: 'Any float', float: 0 },
-  { id: 'noMacd', name: 'No MACD check', macd: false },
-  { id: 'stop20', name: 'Max stop 20 cents', maxStop: 0.20 },
-  { id: 'noBail', name: 'No 5 minute bail out', bail: 0 },
-  { id: 'bail3', name: 'Bail out after 3 minutes', bail: 3 },
-  { id: 'all2R', name: 'Sell it all at 2:1 (no runner)', exit: 'all' },
-  { id: 'red', name: 'Also sell on a big red candle', red: true },
-  { id: 'pre', name: 'Pre-market only (07:00-09:30)', start: 420, end: 570 },
-  { id: 'open', name: 'Market hours only (09:30-11:00)', start: 570, end: 660 },
-  { id: 'noLimits', name: 'No daily limits, trades overlap', limits: false },
-].map(v => ({ top: 5, news: true, float: 20, macd: true, maxStop: 0.30, bail: 5, exit: 'half', red: false, start: 420, end: 660, flat: 690, limits: true, ...v }));
+// The backtest's main test is the Ross bot's saved settings; each other test changes one thing.
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function baseFrom(c) {
+  return { top: c.topGainers > 0 ? c.topGainers : 30, pillars: c.pillars > 0 ? c.pillars : 5, minPrice: c.minPrice, maxPrice: c.maxPrice, minChg: c.minChg,
+    preChg: c.preChg > 0 ? Math.max(c.minChg, c.preChg) : c.minChg, minRv: c.minRv, maxFloat: c.maxFloat, needNews: !!c.needNews, macd: true,
+    maxStop: (c.maxStopCents || 30) / 100, bail: c.timeStopMins || 0, targetR: c.targetR > 0 ? c.targetR : 2, exit: c.trail === 'off' ? 'all' : 'half', red: false,
+    start: c.startET, end: c.endET, flat: c.flatET > 0 ? c.flatET : 955, limits: true, maxOpen: c.maxOpen || 0, maxTrades: c.maxTrades || 99,
+    maxLosers: c.maxLosers || 0, maxLossGbp: c.maxLossGbp || 0, pos: c.posGbp > 0 ? c.posGbp : 1000 };
+}
+function variantsFor(b) {
+  const v = [
+    { id: 'main', name: 'Your settings', main: true },
+    ...[3, 4, 5].filter(n => n !== b.pillars).map(n => ({ id: 'p' + n, name: n === 5 ? 'All 5 pillars' : `Any ${n} of the 5 pillars`, pillars: n })),
+    b.top !== 5 ? { id: 'top5', name: 'Top 5 gainers only', top: 5 } : { id: 'top10', name: 'Top 10 gainers', top: 10 },
+    { id: 'noMacd', name: 'No MACD check', macd: false },
+    { id: 'stop20', name: `Max stop ${Math.round(b.maxStop * 100) - 10} cents`, maxStop: Math.max(0.05, b.maxStop - 0.10) },
+    b.bail > 0 ? { id: 'noBail', name: 'No bail out', bail: 0 } : { id: 'bail5', name: 'Bail out after 5 minutes', bail: 5 },
+    { id: 'bail3', name: 'Bail out after 3 minutes', bail: 3 },
+    b.exit === 'all' ? { id: 'half', name: `Half at ${b.targetR}:1, trail the rest`, exit: 'half' } : { id: 'all2R', name: `Sell it all at ${b.targetR}:1 (no runner)`, exit: 'all' },
+    { id: 'red', name: 'Also sell on a big red candle', red: true },
+    { id: 'pre', name: `Pre-market only (${hm(b.start)}-09:30)`, end: Math.min(b.end, 570) },
+    { id: 'open', name: `Market hours only (09:30-${hm(b.end)})`, start: Math.max(b.start, 570) },
+    { id: 'noLimits', name: 'No daily limits, trades overlap', limits: false },
+  ];
+  return v.map(x => ({ ...b, ...x }));
+}
 
 function startRossBacktest({ getSettings, log }) {
   const job = { running: false, progress: '', error: '', result: null, at: 0, tick: 0, gen: 0 };
@@ -175,7 +187,7 @@ function startRossBacktest({ getSettings, log }) {
     return hit;
   }
 
-  async function universe(days, mine) {
+  async function universe(days, mine, U0) {
     job.progress = 'Finding the trading days…';
     const cal = await get(`${PAPER}/v2/calendar?start=${new Date(Date.now() - (days * 1.5 + 40) * 864e5).toISOString().slice(0, 10)}&end=${etDay(Date.now() - 864e5)}`);
     const all = cal.map(d => d.date).filter(d => d < etDay(Date.now()));
@@ -196,7 +208,7 @@ function startRossBacktest({ getSettings, log }) {
         for (let k = 21; k < list.length; k++) {
           const day = dayOf(list[k]); if (!picks[day]) continue;
           const y = list[k - 1], b = list[k];
-          if (!(b.high >= y.close * 1.10 && b.low <= 20 && b.high >= 1 && b.volume >= 1e5)) continue;
+          if (!(b.high >= y.close * 1.05 && b.low <= U0.maxPrice && b.high >= U0.minPrice && b.volume >= 1e5)) continue;
           let v = 0; for (let j = k - 20; j < k; j++) v += list[j].volume;
           const sh = shares[sym] ? shares[sym][0] : null;
           picks[day].push({ sym, prev: y.close, avgVol: v / 20, up: b.high / y.close, shares: sh });
@@ -228,25 +240,25 @@ function startRossBacktest({ getSettings, log }) {
   function simulate(sig, v) {
     const { C, k, d } = sig, entry = sig.fill * (1 + SLIP), stop0 = d.stop, R = entry - stop0;
     let held = 1, pnl = 0, stop = stop0, trimmed = false, how = '', exitT = null;
-    const target = d.entry + 2 * d.risk;
-    const out = (px, t, why) => { pnl += held * (px - entry); held = 0; exitT = t; how = (trimmed ? 'half at 2:1, then ' : '') + why; };
+    const target = d.entry + v.targetR * d.risk;
+    const out = (px, t, why) => { pnl += held * (px - entry); held = 0; exitT = t; how = (trimmed ? `half at ${v.targetR}:1, then ` : '') + why; };
     // the entry candle itself: if it closed under the stop, it stopped out there
     if (C[k].close <= stop) out(stop * (1 - SLIP), C[k].time, 'stopped in the entry candle');
     for (let j = k + 1; held > 0 && j < C.length; j++) {
       const b = C[j];
-      if (b.min >= v.flat) { out(b.open * (1 - SLIP), b.time, '11:30 sell-off'); break; }
+      if (b.min >= v.flat) { out(b.open * (1 - SLIP), b.time, `${hm(v.flat)} sell-off`); break; }
       if (b.low <= stop) { out(Math.min(stop, b.open) * (1 - SLIP), b.time, stop >= entry ? 'breakeven / trailing stop' : 'stop'); break; }
       if (!trimmed && b.high >= target) {
         const px = Math.max(target, b.open);
-        if (v.exit === 'all') { out(px, b.time, '2:1 target'); break; }
+        if (v.exit === 'all') { out(px, b.time, `${v.targetR}:1 target`); break; }
         pnl += 0.5 * (px - entry); held = 0.5; trimmed = true; stop = Math.max(stop, entry + 0.01);
       }
       if (trimmed) { const tr = b.ema * 0.995; if (tr > stop && tr < b.close) stop = tr; }
       if (v.red && b.close < b.open && (b.open - b.close) >= R) { out(b.close * (1 - SLIP), b.time, 'big red candle'); break; }
       if (v.bail > 0 && !trimmed && b.time + 60 - C[k].time >= v.bail * 60 && b.close < entry + 0.5 * R) { out(b.close * (1 - SLIP), b.time, `not working after ${v.bail} min`); break; }
     }
-    if (held > 0) { const last = C[C.length - 1]; out(last.close * (1 - SLIP), last.time, '11:30 sell-off'); }
-    return { day: sig.p.day, sym: sig.p.sym, t: sig.t * 1000, tmin: sig.min, entry, stop: stop0, target, r: pnl / R, gbp: 1000 * pnl / entry, how, price: entry,
+    if (held > 0) { const last = C[C.length - 1]; out(last.close * (1 - SLIP), last.time, `${hm(v.flat)} sell-off`); }
+    return { day: sig.p.day, sym: sig.p.sym, t: sig.t * 1000, tmin: sig.min, entry, stop: stop0, target, r: pnl / R, gbp: v.pos * pnl / entry, how, price: entry,
       chg: sig.chg, rv: sig.rv, rank: sig.rank, stopC: Math.round(R * 100), pullback: d.pullback, exit: exitT * 1000, mins: exitT ? Math.round((exitT - sig.t) / 60) : 0 };
   }
 
@@ -266,7 +278,8 @@ function startRossBacktest({ getSettings, log }) {
     const gen = ++job.gen, mine = () => gen === job.gen;
     Object.assign(job, { running: true, error: '', result: null, at: Date.now(), tick: Date.now() });
     try {
-      const U = await universe(days, mine); if (!U) return;
+      const c = Object.assign({}, DEFAULTS, getSettings().rossBot || {}), base = baseFrom(c), VARIANTS = variantsFor(base);
+      const U = await universe(days, mine, base); if (!U) return;
       const { tradeDays, prevDay, picks } = U;
       const results = VARIANTS.map(v => ({ ...v, trades: [], stopped: 0 }));
       let done = 0, next = 0, stocks = 0;
@@ -289,7 +302,7 @@ function startRossBacktest({ getSettings, log }) {
             };
             const rankAt = (sym, tSec) => {
               const rows = [];
-              for (const x of S) { const a = at(x, tSec); if (!a || a.cum < 1e5 || a.price < 1 || a.price > 20) continue; rows.push([x.p.sym, a.price / x.p.prev]); }
+              for (const x of S) { const a = at(x, tSec); if (!a || a.cum < 1e5 || a.price < base.minPrice || a.price > base.maxPrice) continue; rows.push([x.p.sym, a.price / x.p.prev]); }
               rows.sort((a, b) => b[1] - a[1]); const i = rows.findIndex(r => r[0] === sym); return i < 0 ? 999 : i + 1;
             };
             // signals, worked out once per stock for each MACD / stop combination the variants use
@@ -313,29 +326,33 @@ function startRossBacktest({ getSettings, log }) {
             for (const r of results) {
               const cands = [];
               for (const x of S) {
-                if (r.float > 0 && x.p.shares && x.p.shares > r.float * 1e6) continue;
+                // float: today's shares outstanding (unknown counts as not met, as in the live bot)
+                const floatOk = !(r.maxFloat > 0) || (x.p.shares != null && x.p.shares <= r.maxFloat * 1e6);
                 for (const s of sigsFor(x, r)) {
                   if (s.min < r.start || s.min >= r.end) continue;
-                  if (s.price < 1 || s.price > 20) continue;
-                  if (s.chg < (s.min < 570 ? 20 : 10)) continue;
-                  if (s.rv < 5) continue;
+                  if (s.price < r.minPrice || s.price > r.maxPrice) continue; // the price range always applies (pillar 1)
                   if (s.rank > r.top) continue;
-                  if (r.news && !s.hasNews) continue;
+                  const met = [true, s.chg >= (s.min < 570 ? r.preChg : r.minChg), s.rv >= r.minRv, floatOk, s.hasNews];
+                  const n = met.filter(Boolean).length;
+                  if (n < r.pillars) continue;
+                  s.met = n;
                   cands.push(s);
                 }
               }
               cands.sort((a, b) => a.t - b.t);
-              let freeAt = 0, lostGbp = 0, losers = 0, n = 0, stopped = false;
+              let lostGbp = 0, losers = 0, n = 0, stopped = false; const open = []; // exit times of trades still open
               for (const s of cands) {
+                const now = s.t * 1000;
+                for (let i = open.length - 1; i >= 0; i--) if (open[i] < now) open.splice(i, 1);
                 if (r.limits) {
-                  if (stopped || n >= 10) break;
-                  if (s.t * 1000 < freeAt) continue; // one trade open at a time
+                  if (stopped || n >= r.maxTrades) break;
+                  if (r.maxOpen > 0 && open.length >= r.maxOpen) continue; // trades open at once
                 }
-                const tr = simulate(s, r); r.trades.push(tr); n++;
-                freeAt = tr.exit + 60e3;
+                const tr = simulate(s, r); tr.met = s.met; r.trades.push(tr); n++;
+                open.push(tr.exit + 60e3);
                 if (tr.gbp < 0) { losers++; lostGbp += tr.gbp; }
                 else lostGbp += tr.gbp;
-                if (r.limits && (losers >= 3 || lostGbp <= -100)) { stopped = true; r.stopped++; }
+                if (r.limits && ((r.maxLosers > 0 && losers >= r.maxLosers) || (r.maxLossGbp > 0 && lostGbp <= -r.maxLossGbp))) { stopped = true; r.stopped++; }
               }
             }
           }
@@ -350,18 +367,19 @@ function startRossBacktest({ getSettings, log }) {
       for (const r of results) Object.assign(r, stats(r.trades));
       const main = results.find(r => r.main), t = main.trades;
       job.result = {
-        days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks,
+        settings: base, days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks,
         variants: results.map(({ trades, ...r }) => r),
         byMonth: [...new Set(t.map(x => x.day.slice(0, 7)))].sort().map(mo => ({ label: mo, ...stats(t.filter(x => x.day.startsWith(mo))) })),
         byTime: bucket(t, 'tmin', [420, 480, 540, 570, 600, 630, 660], (lo, hi) => `${hhmm(lo)}–${hhmm(hi)} NY`),
         byPrice: bucket(t, 'price', [1, 2, 3, 5, 10, 21], (lo, hi) => `$${lo}–$${hi === 21 ? 20 : hi}`),
         byStop: bucket(t, 'stopC', [0, 6, 11, 21, 31], (lo, hi) => `${lo}–${hi - 1} cents`),
-        byRank: bucket(t, 'rank', [1, 2, 3, 4, 6], (lo, hi) => hi - lo === 1 ? `#${lo} gainer` : `#${lo}–${hi - 1} gainer`),
+        byRank: bucket(t, 'rank', [1, 2, 3, 4, 6, 11, 31], (lo, hi) => hi - lo === 1 ? `#${lo} gainer` : `#${lo}–${hi - 1} gainer`),
+        byPillars: bucket(t, 'met', [3, 4, 5, 6], lo => `${lo} of 5 pillars`),
         how: t.reduce((a, x) => { a[x.how] = (a[x.how] || 0) + 1; return a; }, {}),
         trades: t.slice().sort((a, b) => b.t - a.t),
       };
       job.progress = 'Done';
-      log(`Ross backtest finished: ${tradeDays.length} days, ${stocks} stock-days, your rules ${main.n} trades £${Math.round(main.gbp)} at £1,000/trade`);
+      log(`Ross backtest finished: ${tradeDays.length} days, ${stocks} stock-days, your settings ${main.n} trades £${Math.round(main.gbp)} at £${base.pos}/trade`);
     } catch (e) { if (mine()) { job.error = e.message; job.progress = ''; } log('Ross backtest failed: ' + e.message); }
     finally { if (mine()) job.running = false; }
   }
@@ -382,4 +400,4 @@ function startRossBacktest({ getSettings, log }) {
   return { handle, _test: { signals, simulate, stats } };
 }
 
-module.exports = { DEFAULTS, RULES, VARIANTS, setup, addMacd, makeStrategies, startRossBacktest };
+module.exports = { DEFAULTS, RULES, variantsFor, baseFrom, setup, addMacd, makeStrategies, startRossBacktest };
