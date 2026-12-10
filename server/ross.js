@@ -56,6 +56,7 @@ function setup(C, opt = {}) {
   // a strong move up into the peak, at or near the high of the day
   let hod = 0; for (let i = 0; i < p; i++) hod = Math.max(hod, C[i].high);
   if (peak.high < hod * 0.98) return { skip: 'pulled back from below the high of day' };
+  if (opt.newHod && !(peak.high > hod)) return { skip: 'the push did not make a new high of day' };
   const run = C.slice(Math.max(0, p - R.lookback), p + 1), base = Math.min(...run.map(c => c.low));
   const surge = (peak.high / base - 1) * 100;
   if (surge < R.surgePct) return { skip: `move up only ${surge.toFixed(1)}% (needs ${R.surgePct}%+)` };
@@ -65,13 +66,16 @@ function setup(C, opt = {}) {
   const pushVol = C.slice(Math.max(0, p - 2), p + 1).reduce((a, c) => a + c.volume, 0) / Math.min(3, p + 1);
   const pullVol = pull.reduce((a, c) => a + c.volume, 0) / pull.length;
   if (!(pullVol < pushVol)) return { skip: 'volume not lighter on the pullback' };
+  if (opt.volSpike) { const before = C.slice(Math.max(0, p - 22), Math.max(0, p - 2)); const avg = before.length ? before.reduce((a, c) => a + c.volume, 0) / before.length : 0; if (!(avg > 0 && pushVol >= opt.volSpike * avg)) return { skip: 'no volume spike on the push' }; }
   const low = Math.min(...pull.map(c => c.low));
   if ((peak.high - low) > R.maxRetrace * (peak.high - base)) return { skip: 'pulled back too deep' };
   const last = C[n - 1];
   if (!opt.noMacd && !(last.macd > last.sig)) return { skip: 'MACD negative' };
+  if (opt.vwap && !(last.vwap != null && last.close > last.vwap && last.close > last.ema)) return { skip: 'not above VWAP and the 9 EMA' };
   const trigger = last.high, entry = +(trigger + 0.01).toFixed(4), stop = +(low - 0.01).toFixed(4), risk = entry - stop;
   if (!(risk > 0)) return { skip: 'no room for a stop' };
   if (risk > R.maxStop + 1e-9) return { skip: `stop ${Math.round(risk * 100)} cents away (max ${Math.round(R.maxStop * 100)})` };
+  if (opt.maxStopPct && risk / entry * 100 > opt.maxStopPct) return { skip: `stop ${(risk / entry * 100).toFixed(1)}% away (max ${opt.maxStopPct}%)` };
   return { trigger, entry, stop, risk, peak: peak.high, base, low, pullback: pull.length, surge, pushVol, pullVol, macd: last.macd, sig: last.sig, peakAt: peak.time };
 }
 
@@ -149,6 +153,17 @@ function variantsFor(b) {
     { id: 'pre', name: `Pre-market only (${hm(b.start)}-09:30)`, end: Math.min(b.end, 570) },
     { id: 'open', name: `Market hours only (09:30-${hm(b.end)})`, start: Math.max(b.start, 570) },
     { id: 'noLimits', name: 'No daily limits, trades overlap', limits: false },
+    // entry and risk filters (2026-12-10: the first run's trades mostly stopped out within minutes)
+    { id: 'stop10', name: 'Max stop 10 cents', maxStop: 0.10, group: 'Tighter entries' },
+    { id: 'stop15', name: 'Max stop 15 cents', maxStop: 0.15 },
+    { id: 'pct5', name: 'Stop no more than 5% of the price', maxStopPct: 5 },
+    { id: 'risk', name: `Fixed £${Math.round((b.maxLossGbp || 100) / 3)} risk a trade (instead of £${b.pos} position)`, riskGbp: Math.round((b.maxLossGbp || 100) / 3) },
+    { id: 'vwap', name: 'Only above VWAP and the 9 EMA', vwap: true },
+    { id: 'vol', name: 'Only when the push came on a 3x volume spike', volSpike: 3 },
+    { id: 'hod', name: 'Only when the push made a new high of day', newHod: true },
+    { id: 'close', name: 'Wait for a 1 min close above the pullback high', closeAbove: true },
+    { id: 'combo', name: 'All of: 15c / 5% stop, above VWAP + 9 EMA, new high of day, 3x volume', maxStop: Math.min(b.maxStop, 0.15), maxStopPct: 5, vwap: true, newHod: true, volSpike: 3 },
+    { id: 'combo5', name: 'Same, with all 5 pillars', maxStop: Math.min(b.maxStop, 0.15), maxStopPct: 5, vwap: true, newHod: true, volSpike: 3, pillars: 5 },
   ];
   return v.map(x => ({ ...b, ...x }));
 }
@@ -222,16 +237,17 @@ function startRossBacktest({ getSettings, log }) {
   // every setup that broke out on one stock in one day, with the facts the variants need to pick from
   function signals(p, one, day, opt) {
     const C = addMacd(one.map(b => ({ ...b, min: etMin(b.time * 1000) })));
-    let e = null, vol = 0, hod = 0;
-    for (const c of C) { e = e == null ? c.close : e + (c.close - e) * 0.2; c.ema = e; vol += c.volume; c.cum = vol; hod = Math.max(hod, c.high); c.hod = hod; }
+    let e = null, vol = 0, hod = 0, pv = 0;
+    for (const c of C) { e = e == null ? c.close : e + (c.close - e) * 0.2; c.ema = e; vol += c.volume; pv += (c.high + c.low + c.close) / 3 * c.volume; c.vwap = vol ? pv / vol : c.close; c.cum = vol; hod = Math.max(hod, c.high); c.hod = hod; }
     const out = [];
     for (let k = 8; k < C.length; k++) {
       const b = C[k]; if (b.min < 420 || b.min >= 660) continue;
       const d = setup(C.slice(0, k), opt);
       if (d.skip) continue;
       if (!(b.high > d.trigger)) continue;
-      const fill = Math.max(b.open, d.entry);
-      if (fill - d.entry > RULES.chase * d.risk) continue;
+      let fill = Math.max(b.open, d.entry);
+      if (opt.closeAbove) { if (!(b.close > d.trigger)) continue; fill = b.close; if (fill - d.entry > d.risk) continue; } // waits for the candle to close above: fills at that close
+      else if (fill - d.entry > RULES.chase * d.risk) continue;
       out.push({ k, t: b.time, min: b.min, d, fill, C, p, prevC: C[k - 1] });
     }
     return out;
@@ -243,7 +259,7 @@ function startRossBacktest({ getSettings, log }) {
     const target = d.entry + v.targetR * d.risk;
     const out = (px, t, why) => { pnl += held * (px - entry); held = 0; exitT = t; how = (trimmed ? `half at ${v.targetR}:1, then ` : '') + why; };
     // the entry candle itself: if it closed under the stop, it stopped out there
-    if (C[k].close <= stop) out(stop * (1 - SLIP), C[k].time, 'stopped in the entry candle');
+    if (!v.closeAbove && C[k].close <= stop) out(stop * (1 - SLIP), C[k].time, 'stopped in the entry candle');
     for (let j = k + 1; held > 0 && j < C.length; j++) {
       const b = C[j];
       if (b.min >= v.flat) { out(b.open * (1 - SLIP), b.time, `${hm(v.flat)} sell-off`); break; }
@@ -258,7 +274,7 @@ function startRossBacktest({ getSettings, log }) {
       if (v.bail > 0 && !trimmed && b.time + 60 - C[k].time >= v.bail * 60 && b.close < entry + 0.5 * R) { out(b.close * (1 - SLIP), b.time, `not working after ${v.bail} min`); break; }
     }
     if (held > 0) { const last = C[C.length - 1]; out(last.close * (1 - SLIP), last.time, `${hm(v.flat)} sell-off`); }
-    return { day: sig.p.day, sym: sig.p.sym, t: sig.t * 1000, tmin: sig.min, entry, stop: stop0, target, r: pnl / R, gbp: v.pos * pnl / entry, how, price: entry,
+    return { day: sig.p.day, sym: sig.p.sym, t: sig.t * 1000, tmin: sig.min, entry, stop: stop0, target, r: pnl / R, gbp: v.riskGbp > 0 ? v.riskGbp * pnl / R : v.pos * pnl / entry, how, price: entry,
       chg: sig.chg, rv: sig.rv, rank: sig.rank, stopC: Math.round(R * 100), pullback: d.pullback, exit: exitT * 1000, mins: exitT ? Math.round((exitT - sig.t) / 60) : 0 };
   }
 
@@ -308,9 +324,10 @@ function startRossBacktest({ getSettings, log }) {
             // signals, worked out once per stock for each MACD / stop combination the variants use
             const sigCache = new Map();
             const sigsFor = (x, v) => {
-              const key = x.p.sym + '|' + v.macd + '|' + v.maxStop;
+              const o = { noMacd: !v.macd, maxStop: v.maxStop, maxStopPct: v.maxStopPct || 0, vwap: !!v.vwap, newHod: !!v.newHod, volSpike: v.volSpike || 0, closeAbove: !!v.closeAbove };
+              const key = x.p.sym + '|' + JSON.stringify(o);
               if (!sigCache.has(key)) {
-                const list = signals(x.p, x.C, day, { noMacd: !v.macd, maxStop: v.maxStop });
+                const list = signals(x.p, x.C, day, o);
                 for (const s of list) {
                   const a = { price: s.prevC.close, cum: s.C.slice(0, s.k).reduce((q, c) => q + c.volume, 0) };
                   s.chg = (a.price / x.p.prev - 1) * 100;
