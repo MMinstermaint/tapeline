@@ -38,6 +38,8 @@ const DEFAULTS = {
   beAtR: 1,                            // move the stop to breakeven at this many R up (trailing modes)
   flatET: 0,                           // sell everything at this New York minute (0 = 10 minutes before the session ends)
   fx: 0,                               // US dollars per £ (0 = today's rate, looked up)
+  stakeGbp: 0,                         // compounding stake: each trade spends this £ plus everything the bot has made (or lost) since stakeFrom (0 = off)
+  stakeFrom: '',                       // New York date the stake started counting profits from
   posPct: 0,                           // size each trade as this % of the paper account's equity, so it compounds (0 = off)
   lossPct: 0,                          // stop for the day after losing this % of the account (0 = use the $ limit)
   pillars: 0,                          // 0 = every stock rule must pass; 3 = any 3 of the 5 pillars (price, up %, rel vol, float, news)
@@ -304,7 +306,10 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
     const target = rnd(Math.max(c.targetR > 0 ? entry + c.targetR * dist : d.target, entry + 2 * tick(entry)), 1);
     if (!(dist > 0) || dist / entry > c.maxStopPct / 100) return note(`${sym} ${said} but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
     if (c.posPct > 0 && !equity()) return note(`${sym} ${said} but skipped: couldn't read the account size`, 'skip');
-    const qty = c.posPct > 0 ? Math.floor(equity() * c.posPct / 100 / entry) // compounding: a % of the account
+    const stake = c.stakeGbp > 0 ? await stakeNow(c) : null;
+    if (stake != null && !(stake > 0)) return note(`${sym} ${said} but skipped: the stake has run out (£${Math.round(stake)})`, 'skip');
+    const qty = stake != null ? Math.floor(stake * fx() / entry) // compounding stake: the starting £ plus the bot's profits so far
+      : c.posPct > 0 ? Math.floor(equity() * c.posPct / 100 / entry) // compounding: a % of the account
       : c.posGbp > 0 ? Math.floor(c.posGbp * fx() / entry) : Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
     if (qty < 1) return note(`${sym} ${said} but skipped: ${c.posGbp > 0 ? 'position too small for one share' : 'risk too small for one share'}`, 'skip');
     const trailing = c.trail === 'half' || c.trail === 'trail';
@@ -323,7 +328,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
         news: s.news ? { text: s.news.text, t: s.news.t, cat: s.news.cat, source: s.news.source } : null };
       saveReasons();
     }
-    note(`${d.buyNote || '9 EMA crossed VWAP'} on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (${c.posPct > 0 ? `$${Math.round(qty * entry)} position = ${c.posPct}% of the account, ` : c.posGbp > 0 ? `£${Math.round(qty * entry / fx())} position, ` : ''}risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
+    note(`${d.buyNote || '9 EMA crossed VWAP'} on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (${stake != null ? `£${Math.round(stake)} stake (£${c.stakeGbp} + profits since ${c.stakeFrom}), ` : c.posPct > 0 ? `$${Math.round(qty * entry)} position = ${c.posPct}% of the account, ` : c.posGbp > 0 ? `£${Math.round(qty * entry / fx())} position, ` : ''}risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
     st.orders.unshift(o);
     // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
     setTimeout(async () => {
@@ -614,6 +619,14 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
   }
 
   // losing trades closed today (for the "stop after N losers" limit)
+  // the compounding stake: starting £ plus the £ profit or loss of every closed bot trade since stakeFrom
+  async function stakeNow(c = cfg()) {
+    if (!(c.stakeGbp > 0)) return null;
+    let made = 0;
+    try { for (const t of await history(15e3)) if (t.pnl != null && t.day >= (c.stakeFrom || '')) made += t.pnl; } catch {}
+    return c.stakeGbp + made / fx();
+  }
+
   async function losersToday() {
     const day = etDay(Date.now());
     try { return (await history(15e3)).filter(t => t.day === day && t.pnl != null && t.pnl < 0).length; } catch { return 0; }
@@ -710,6 +723,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
         if (k === 'candle') c[k] = +v === 1 ? 1 : 5;
         if (k === 'watchlist' && typeof v === 'string') c[k] = v.toUpperCase().slice(0, 300);
       }
+      if (!(c.stakeGbp > 0)) c.stakeFrom = '';
+      if (c.stakeGbp > 0 && !c.stakeFrom) c.stakeFrom = etDay(Date.now()); // the stake counts profits from the day it was switched on
+      if (b.action === 'stakeReset') { c.stakeFrom = etDay(Date.now()); note(`Stake restarted at £${c.stakeGbp} from today`); }
       // Alpaca trades 4:00 to 20:00 New York (pre-market, regular, after-hours)
       c.startET = Math.min(Math.max(c.startET, 240), 1195); c.endET = Math.min(Math.max(c.endET, c.startET + 5), 1200);
       if (b.action === 'on') {
@@ -722,7 +738,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
     }
     if (Date.now() - st.at > 3000) await refresh();
     const sum = summary();
-    json(res, 200, { fx: fx(), fxLive: cfg().fx > 0 ? false : fxs.live, losers: cfg().maxLosers > 0 ? await losersToday() : null, lossLimit: lossLimit(cfg()), settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
+    let stake = null; if (ready() && cfg().stakeGbp > 0) stake = await stakeNow();
+    json(res, 200, { stake, fx: fx(), fxLive: cfg().fx > 0 ? false : fxs.live, losers: cfg().maxLosers > 0 ? await losersToday() : null, lossLimit: lossLimit(cfg()), settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
       ready: !!ready(), why: why(), error: st.error, open: !!(st.clock && st.clock.is_open), session: sessionNow(), flatAt: flatAt(), equity: st.account ? +st.account.equity : null,
       pnl: sum.pnl, trades: sum.trades, rows: sum.rows,
       reasons: Object.fromEntries(st.orders.filter(o => reasons[o.client_order_id]).map(o => [o.client_order_id, reasons[o.client_order_id]])),

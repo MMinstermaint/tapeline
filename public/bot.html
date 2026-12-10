@@ -232,6 +232,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
       <label>Stop for the day after losing ($)<input type="number" name="maxLoss" min="1" step="1"></label>
       <label>Most to spend on one trade ($)<input type="number" name="maxPos" min="10" step="100"><small class="help">Not used when sizing by % of the account</small></label>
+      <label title="Each trade spends this many £ plus everything the bot has made since you set it (minus any losses). Make £100 on the first day and the next trades use £1,100. 0 = off.">Stake per trade (£, grows with profits, 0 = off)<input type="number" name="stakeGbp" min="0" step="50"><small class="help" id="stakeHint"></small></label>
       <label title="Each trade buys this % of the paper account's value, so as the account grows each trade gets bigger (compounding). 0 = off: size from the risk above.">Position, % of the account (compounds, 0 = off)<input type="number" name="posPct" min="0" max="100" step="0.5"><small class="help" id="posPctHint"></small></label>
       <label title="0 = use the $ limit">Stop for the day after losing (% of account, 0 = use $)<input type="number" name="lossPct" min="0" max="100" step="0.1"></label>
     </div>
@@ -282,7 +283,9 @@ function render(j){
   $('startBtn').disabled=c.on;$('pauseBtn').disabled=!c.on;
   const warn=j.why||j.error;$('warn').hidden=!warn;$('warn').textContent=warn||'';
   $('pnl').textContent=money(j.pnl);$('pnl').className='v '+cls(j.pnl);$('pnlS').textContent=`Stops for the day at -$${Math.round(j.lossLimit??c.maxLoss)}${c.lossPct>0?` (${c.lossPct}% of the account)`:''}`;
-  $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=c.posPct>0?`${c.posPct}% of the account a trade${j.equity?' (about $'+Math.round(j.equity*c.posPct/100).toLocaleString('en-US')+' now)':''}`:`$${c.risk} risk per trade`;
+  $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=c.stakeGbp>0?`£${Math.round(j.stake??c.stakeGbp).toLocaleString('en-GB')} a trade (£${c.stakeGbp} + profits)`:c.posPct>0?`${c.posPct}% of the account a trade${j.equity?' (about $'+Math.round(j.equity*c.posPct/100).toLocaleString('en-US')+' now)':''}`:`$${c.risk} risk per trade`;
+  if($('stakeHint'))$('stakeHint').innerHTML=c.stakeGbp>0?`Now £${Math.round(j.stake??c.stakeGbp).toLocaleString('en-GB')}, counting profits since ${esc(c.stakeFrom||'today')}. <a href="#" id="stakeReset">Start again from today</a>`:'';
+  const sr=$('stakeReset');if(sr)sr.onclick=async e=>{e.preventDefault();try{render(await api({action:'stakeReset'}));toast('Stake restarted from today')}catch(err){toast(err.message)}};
   if($('posPctHint'))$('posPctHint').textContent=j.equity?`Account $${Math.round(j.equity).toLocaleString('en-US')}: 1% = $${Math.round(j.equity/100).toLocaleString('en-US')} a trade`:'';
   $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
   $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent={pre:'US pre-market',regular:'US market open',post:'US after-hours'}[j.session]||'US market closed';
@@ -295,7 +298,7 @@ function render(j){
 }
 function fill(c){
   const f=$('setForm');
-  for(const k of ['risk','maxTrades','maxLoss','maxPos','posPct','lossPct','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers','targetR'])f.elements[k].value=c[k]??0;
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','stakeGbp','posPct','lossPct','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers','targetR'])f.elements[k].value=c[k]??0;
   f.elements.needNews.checked=!!c.needNews;f.elements.candle.value=String(c.candle);f.elements.stopAt.value=c.stopAt||'third';
   for(const r of f.querySelectorAll('[name=universe]'))r.checked=r.value===c.universe;
   for(const r of f.querySelectorAll('[name=trail]'))r.checked=r.value===c.trail;
@@ -307,7 +310,7 @@ $('startBtn').onclick=()=>act('on');
 $('pauseBtn').onclick=()=>act('pause');
 $('stopBtn').onclick=()=>act('stop');
 $('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};
-  for(const k of ['risk','maxTrades','maxLoss','maxPos','posPct','lossPct','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers','targetR'])s[k]=f.elements[k].value;
+  for(const k of ['risk','maxTrades','maxLoss','maxPos','stakeGbp','posPct','lossPct','timeStopMins','maxSpread','minPrice','maxPrice','minChg','minRv','maxFloat','topGainers','targetR'])s[k]=f.elements[k].value;
   s.needNews=f.elements.needNews.checked;s.candle=f.elements.candle.value;s.stopAt=f.elements.stopAt.value;s.universe=(f.querySelector('[name=universe]:checked')||{}).value;s.trail=(f.querySelector('[name=trail]:checked')||{}).value;s.watchlist=$('watchlist').value;
   if($('startET').value)s.startET=toMin($('startET').value);if($('endET').value)s.endET=toMin($('endET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
