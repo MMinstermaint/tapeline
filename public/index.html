@@ -301,6 +301,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <button id="pauseBtn" aria-pressed="false">Pause</button>
   <button id="updBtn" hidden class="upd mainOnly">Update</button>
   <button id="botBtn" class="mainOnly" title="Open the trading bot (paper money) in a new window">Bot</button>
+  <button id="rossBtn" class="mainOnly" title="Open the Ross Cameron micro pullback bot (paper money) in a new window">Ross bot</button>
   <button id="tradeBtn" class="mainOnly" title="Place IG spread bets (demo account)">Trade</button>
   <button id="stakeBtn" class="mainOnly" title="Spread bet stake calculator (£ per point)">Stake</button>
   <button id="jrnBtn" class="mainOnly" title="Open your trade journal in a new window">Journal</button>
@@ -1146,6 +1147,7 @@ window.addEventListener('storage',e=>{if(e.key==='tl-theme')applyTheme(e.newValu
 /* ---------- journal ---------- */
 $('jrnBtn').onclick=()=>window.open('/journal','tapeline-journal');
 $('botBtn').onclick=()=>window.open('/bot','tapeline-bot');
+$('rossBtn').onclick=()=>window.open('/ross','tapeline-ross');
 $('tradeBtn').onclick=()=>window.open('/trade','tapeline-trade');
 $('stakeBtn').onclick=()=>window.open('/stake','tapeline-stake');
 /* ---------- settings ---------- */

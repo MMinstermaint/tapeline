@@ -16,6 +16,7 @@ const { startBot } = require('./bot');
 const { startBacktest } = require('./backtest');
 const { startOrb } = require('./orb');
 const { startPmh } = require('./pmh');
+const ross = require('./ross');
 const { startIndexOrb } = require('./indexOrb');
 const { startPractice } = require('./practice');
 const { startIg } = require('./ig');
@@ -131,6 +132,12 @@ const journal = startJournal({ dataDir, getSettings: () => settings, log: m => {
 const bot = startBot({ engine, dataDir, getSettings: () => settings, saveSettings: () => saveSettings(), getBars: sym => chartBars(sym),
   log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 
+// the Ross Cameron micro pullback bot: a separate bot (own settings, own order ids) on the same Alpaca PAPER account
+const rossBot = startBot({ engine, dataDir, getSettings: () => settings, saveSettings: () => saveSettings(), getBars: sym => chartBars(sym),
+  key: 'rossBot', tag: 'trb', defaults: ross.DEFAULTS, strategies: ross.makeStrategies(() => settings.rossBot || ross.DEFAULTS), api: '/api/ross',
+  label: 'Ross bot', crossAlerts: false, tradesFile: 'ross-trades.json',
+  log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
+const rossBacktest = ross.startRossBacktest({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const backtest = startBacktest({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const orb = startOrb({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
 const pmh = startPmh({ getSettings: () => settings, log: m => { try { fs.appendFileSync(logFile, new Date().toISOString().slice(0, 10) + ' ' + new Date().toLocaleTimeString('en-GB') + '  ' + m + '\n'); } catch {} } });
@@ -158,9 +165,12 @@ const server = http.createServer(async (req, res) => {
   if (await indexOrb.handle(req, res, p, readBody, json)) return;
   if (await ig.handle(req, res, p, url, readBody, json)) return;
   if (await practice.handle(req, res, p, url, readBody, json)) return;
+  if (await rossBacktest.handle(req, res, p, readBody, json)) return;
+  if (await rossBot.handle(req, res, p, readBody, json)) return;
   if (await bot.handle(req, res, p, readBody, json)) return;
   if (p === '/journal') p = '/journal.html';
   if (p === '/bot') p = '/bot.html';
+  if (p === '/ross') p = '/ross.html';
   if (p === '/stake') p = '/stake.html';
   if (p === '/trade') p = '/trade.html';
   if (p === '/practice') p = '/practice.html';

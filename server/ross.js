@@ -1,0 +1,385 @@
+// Tapeline: the Ross Cameron momentum bot ("micro pullback" on 1 minute candles).
+// Its own bot, kept apart from the 9 EMA / VWAP bot: its own settings (settings.rossBot), its own order ids
+// (trb-, trbx-, trbs-) on the same Alpaca PAPER account, its own page (/ross) and its own backtest.
+//
+// The rules, as Joshua confirmed them (2026-12-10):
+//  Stocks: $1-$20, up 10%+ on the day (20%+ in pre-market), relative volume 5x+, float under 20M,
+//          news in the last 24 hours, and one of the top 5 % gainers right now.
+//  Entry:  after a strong move up, 1-3 candles pull back on lighter volume; buy when price breaks the
+//          high of the last pullback candle (the first candle to make a new high), with MACD positive
+//          (MACD line above its signal line). 1 minute candles.
+//  Stop:   the low of the pullback. Skip if that is more than 30 cents under the entry.
+//  Exits:  2:1 target: sell half there and move the stop to breakeven, then trail the rest under the
+//          1 minute 9 EMA. Breakout or bail out: after 5 minutes, sell if it's not at least +0.5R.
+//  Day:    new trades 07:00-11:00 New York (12:00-16:00 UK), one trade open at a time, everything sold
+//          by 11:30 New York. £1,000 position a trade. Stop for the day after £100 lost or 3 losing trades.
+const { DEFAULTS: BOT_DEFAULTS } = require('./bot');
+const { expectedFrac } = require('./engine');
+
+const RULES = { lookback: 6, surgePct: 3, maxPull: 3, maxRetrace: 0.6, maxStop: 0.30, chase: 0.5 };
+
+const DEFAULTS = {
+  ...BOT_DEFAULTS,
+  strategy: 'microPullback', universe: 'movers',
+  posGbp: 1000, maxLossGbp: 100, maxLosers: 3, maxOpen: 1, oneTradePerStock: false,
+  maxTrades: 10, maxLoss: 150, risk: 50, maxPos: 5000,
+  startET: 420, endET: 660, flatET: 690,  // new trades 07:00-11:00 New York, sell anything left at 11:30
+  minPrice: 1, maxPrice: 20, minChg: 10, minRv: 5, maxFloat: 20, needNews: true, topGainers: 5, maxSpread: 2,
+  candle: 1, stopAt: 'own', trail: 'half', targetR: 2, beAtR: 2, timeStopMins: 5,
+  maxStopPct: 50, maxStopCents: 30,
+};
+
+// MACD (12, 26, 9) on candle closes; adds .macd and .sig to each candle
+function addMacd(C) {
+  let a = null, b = null, s = null;
+  for (const c of C) {
+    a = a == null ? c.close : a + (c.close - a) * (2 / 13);
+    b = b == null ? c.close : b + (c.close - b) * (2 / 27);
+    c.macd = a - b; s = s == null ? c.macd : s + (c.macd - s) * 0.2; c.sig = s;
+  }
+  return C;
+}
+
+// The micro pullback setup on today's FINISHED 1 minute candles C (C[n-1] is the last finished one).
+// Returns { trigger, stop, ... } (buy if price goes over trigger) or { skip }.
+function setup(C, opt = {}) {
+  const R = { ...RULES, ...opt }, n = C.length;
+  if (n < 8) return { skip: 'not enough candles yet' };
+  // the peak: the highest candle of the last maxPull+1, and 1-3 candles since it (the pullback)
+  let p = n - 1; for (let i = n - 1; i >= Math.max(0, n - 1 - R.maxPull); i--) if (C[i].high > C[p].high) p = i;
+  if (p === n - 1) return { skip: 'no pullback yet (still making new highs)' };
+  const pull = C.slice(p + 1), peak = C[p];
+  if (pull.length > R.maxPull) return { skip: 'pullback too long' };
+  if (pull.some(c => c.high > peak.high)) return { skip: 'no pullback' };
+  // a strong move up into the peak, at or near the high of the day
+  let hod = 0; for (let i = 0; i < p; i++) hod = Math.max(hod, C[i].high);
+  if (peak.high < hod * 0.98) return { skip: 'pulled back from below the high of day' };
+  const run = C.slice(Math.max(0, p - R.lookback), p + 1), base = Math.min(...run.map(c => c.low));
+  const surge = (peak.high / base - 1) * 100;
+  if (surge < R.surgePct) return { skip: `move up only ${surge.toFixed(1)}% (needs ${R.surgePct}%+)` };
+  const greens = C.slice(Math.max(0, p - 2), p + 1).filter(c => c.close > c.open).length;
+  if (greens < 2) return { skip: 'not a strong move (fewer than 2 of the last 3 candles green)' };
+  // lighter volume on the pullback than on the push
+  const pushVol = C.slice(Math.max(0, p - 2), p + 1).reduce((a, c) => a + c.volume, 0) / Math.min(3, p + 1);
+  const pullVol = pull.reduce((a, c) => a + c.volume, 0) / pull.length;
+  if (!(pullVol < pushVol)) return { skip: 'volume not lighter on the pullback' };
+  const low = Math.min(...pull.map(c => c.low));
+  if ((peak.high - low) > R.maxRetrace * (peak.high - base)) return { skip: 'pulled back too deep' };
+  const last = C[n - 1];
+  if (!opt.noMacd && !(last.macd > last.sig)) return { skip: 'MACD negative' };
+  const trigger = last.high, entry = +(trigger + 0.01).toFixed(4), stop = +(low - 0.01).toFixed(4), risk = entry - stop;
+  if (!(risk > 0)) return { skip: 'no room for a stop' };
+  if (risk > R.maxStop + 1e-9) return { skip: `stop ${Math.round(risk * 100)} cents away (max ${Math.round(R.maxStop * 100)})` };
+  return { trigger, entry, stop, risk, peak: peak.high, base, low, pullback: pull.length, surge, pushVol, pullVol, macd: last.macd, sig: last.sig, peakAt: peak.time };
+}
+
+// --- the live strategy, for the bot framework in bot.js ---
+const etFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour12: false, hour: '2-digit', minute: '2-digit', year: 'numeric', month: '2-digit', day: '2-digit' });
+function etInfo(ms) { const p = Object.fromEntries(etFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value])); return { day: `${p.year}-${p.month}-${p.day}`, min: (+p.hour % 24) * 60 + +p.minute }; }
+
+function makeStrategies(getCfg) {
+  return {
+    microPullback: {
+      name: 'Ross Cameron micro pullback (1 minute)',
+      about: 'Top gainers only. After a strong push up, waits for 1 to 3 candles to pull back on lighter volume, then buys the break of the last pullback candle\'s high with MACD positive. Stop under the pullback low (max 30 cents). Sells half at 2:1 and moves the stop to breakeven, then trails the rest under the 9 EMA. Sells if it isn\'t working after 5 minutes.',
+      check(c, s) {
+        // c: 1 minute candles with the one being built last; s: the stock's live numbers
+        const n = c.length; if (n < 10) return { skip: 'not enough candles' };
+        const cur = c[n - 1], { day } = etInfo(cur.time * 1000), mins = etInfo(Date.now()).min;
+        const done = addMacd(c.slice(0, -1).map(b => ({ ...b })));
+        const today = done.filter(b => etInfo(b.time * 1000).day === day);
+        const cfg = getCfg();
+        const d = setup(today, { maxStop: (cfg.maxStopCents || 30) / 100 });
+        if (d.skip) return d;
+        const price = s.price;
+        if (!(price > d.trigger)) return { skip: 'waiting for the break' };
+        if (price - d.entry > RULES.chase * d.risk) return { skip: 'already ran past the entry' };
+        if (s.prev && mins < 570 && (price / s.prev - 1) * 100 < 20) return { skip: 'pre-market: up less than 20%' };
+        return { entry: Math.max(price, d.entry), stop: d.stop, target: d.entry + 2 * d.risk, unit: d.risk,
+          said: 'set up a micro pullback', buyNote: 'Micro pullback broke out',
+          why: { peak: d.peak, pullLow: d.low, pullback: d.pullback, surge: d.surge, macd: d.macd, sig: d.sig, trigger: d.trigger, candles: 1 } };
+      },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Backtest: the same rules on the past year of 1 minute candles.
+// Stocks each day: every stock whose day's high was 10%+ over yesterday's close ($1-$20, 100K+ shares).
+// That list can include later information, but every rule (up %, relative volume, top 5 rank, news,
+// the setup itself) is checked only with what was known at that minute, so a stock only counts once
+// it had really qualified. Float is today's shares outstanding (SEC), as history isn't available.
+// Results: R (profit / risk), and £ for a £1,000 position a trade. Entries pay 0.1% slippage, exits too.
+// ---------------------------------------------------------------------------------------------
+const DATA = 'https://data.alpaca.markets';
+const PAPER = 'https://paper-api.alpaca.markets';
+const SHARES = 'https://raw.githubusercontent.com/MMinstermaint/tapeline/data/shares.json';
+const SLIP = 0.001;
+const offCache = new Map();
+function etOff(ms) {
+  const h = Math.floor(ms / 3600e3); let off = offCache.get(h);
+  if (off == null) { const d = new Date(h * 3600e3); off = Date.parse(d.toLocaleString('en-US', { timeZone: 'America/New_York' }) + ' UTC') - Date.parse(d.toLocaleString('en-US', { timeZone: 'UTC' }) + ' UTC'); offCache.set(h, off); }
+  return off;
+}
+const etDay = ms => new Date(ms + etOff(ms)).toISOString().slice(0, 10);
+const etMin = ms => Math.floor(((ms + etOff(ms)) % 864e5) / 60e3);
+const nyUtc = (day, min) => { const noon = Date.parse(day + 'T12:00:00Z'); return Date.parse(day + 'T00:00:00Z') + min * 60e3 - etOff(noon); };
+
+const VARIANTS = [
+  { id: 'main', name: 'Your rules', main: true },
+  { id: 'top10', name: 'Top 10 gainers instead of top 5', top: 10 },
+  { id: 'noNews', name: 'No news needed', news: false },
+  { id: 'noFloat', name: 'Any float', float: 0 },
+  { id: 'noMacd', name: 'No MACD check', macd: false },
+  { id: 'stop20', name: 'Max stop 20 cents', maxStop: 0.20 },
+  { id: 'noBail', name: 'No 5 minute bail out', bail: 0 },
+  { id: 'bail3', name: 'Bail out after 3 minutes', bail: 3 },
+  { id: 'all2R', name: 'Sell it all at 2:1 (no runner)', exit: 'all' },
+  { id: 'red', name: 'Also sell on a big red candle', red: true },
+  { id: 'pre', name: 'Pre-market only (07:00-09:30)', start: 420, end: 570 },
+  { id: 'open', name: 'Market hours only (09:30-11:00)', start: 570, end: 660 },
+  { id: 'noLimits', name: 'No daily limits, trades overlap', limits: false },
+].map(v => ({ top: 5, news: true, float: 20, macd: true, maxStop: 0.30, bail: 5, exit: 'half', red: false, start: 420, end: 660, flat: 690, limits: true, ...v }));
+
+function startRossBacktest({ getSettings, log }) {
+  const job = { running: false, progress: '', error: '', result: null, at: 0, tick: 0, gen: 0 };
+  const H = () => { const s = getSettings(); return { 'APCA-API-KEY-ID': s.alpacaKey, 'APCA-API-SECRET-KEY': s.alpacaSecret }; };
+  const feed = () => getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip';
+  async function get(url, tries = 4, headers = H()) {
+    for (let i = 0; ; i++) {
+      let r;
+      try { r = await fetch(url, { headers, signal: AbortSignal.timeout(30000) }); } catch (e) { if (i >= tries) throw new Error(`can't reach ${new URL(url).host}`); await new Promise(r => setTimeout(r, 1000 * (i + 1))); continue; }
+      if ((r.status === 429 || r.status >= 500) && i < tries) { await new Promise(r => setTimeout(r, 3000 * (i + 1))); continue; }
+      if (r.status === 401 || r.status === 403) throw new Error('Alpaca rejected the keys. Check them in Settings.');
+      if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}: ${(await r.text()).slice(0, 160)}`);
+      try { return await r.json(); } catch (e) { if (i >= tries) throw new Error('Alpaca stopped sending data part-way. Try again.'); }
+    }
+  }
+  async function bars(symbols, tf, start, end) {
+    const out = {}; let token = '';
+    do {
+      const j = await get(`${DATA}/v2/stocks/bars?symbols=${symbols.map(encodeURIComponent).join(',')}&timeframe=${tf}&start=${start}&end=${end}&limit=10000&adjustment=split&feed=${feed()}&sort=asc${token ? '&page_token=' + token : ''}`);
+      for (const [sym, list] of Object.entries(j.bars || {})) (out[sym] = out[sym] || []).push(...list.map(b => ({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
+      token = j.next_page_token;
+    } while (token);
+    return out;
+  }
+  // headline times per stock between two times
+  async function newsFor(symbols, start, end) {
+    const hit = new Map(); let token = '', pages = 0;
+    do {
+      const j = await get(`${DATA}/v1beta1/news?symbols=${symbols.map(encodeURIComponent).join(',')}&start=${new Date(start).toISOString()}&end=${new Date(end).toISOString()}&limit=50&include_content=false${token ? '&page_token=' + token : ''}`);
+      for (const n of j.news || []) for (const s of n.symbols || []) { const t = Date.parse(n.created_at); (hit.get(s) || hit.set(s, []).get(s)).push(t); }
+      token = j.next_page_token;
+    } while (token && ++pages < 10);
+    return hit;
+  }
+
+  async function universe(days, mine) {
+    job.progress = 'Finding the trading days…';
+    const cal = await get(`${PAPER}/v2/calendar?start=${new Date(Date.now() - (days * 1.5 + 40) * 864e5).toISOString().slice(0, 10)}&end=${etDay(Date.now() - 864e5)}`);
+    const all = cal.map(d => d.date).filter(d => d < etDay(Date.now()));
+    const tradeDays = all.slice(-days), prevDay = new Map(all.map((d, i) => [d, all[i - 1]]));
+    const start = new Date(Date.parse(tradeDays[0]) - 40 * 864e5).toISOString().slice(0, 10), end = tradeDays[tradeDays.length - 1] + 'T23:59:59Z';
+    const dayOf = b => etDay(b.time * 1000 + 12 * 3600e3);
+    let shares = {};
+    try { shares = (await get(SHARES, 2, {})).shares || {}; } catch {}
+    job.progress = 'Loading the list of stocks…';
+    const assets = await get(`${PAPER}/v2/assets?status=active&asset_class=us_equity`);
+    const syms = assets.filter(a => a.tradable && ['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS'].includes(a.exchange) && /^[A-Z]{1,5}$/.test(a.symbol)).map(a => a.symbol);
+    const picks = {}; for (const d of tradeDays) picks[d] = [];
+    for (let i = 0; i < syms.length; i += 300) {
+      if (!mine()) return null;
+      job.progress = `Daily prices for all stocks: ${Math.min(100, Math.round(i / syms.length * 100))}%`; job.tick = Date.now();
+      const daily = await bars(syms.slice(i, i + 300), '1Day', start, end);
+      for (const [sym, list] of Object.entries(daily)) {
+        for (let k = 21; k < list.length; k++) {
+          const day = dayOf(list[k]); if (!picks[day]) continue;
+          const y = list[k - 1], b = list[k];
+          if (!(b.high >= y.close * 1.10 && b.low <= 20 && b.high >= 1 && b.volume >= 1e5)) continue;
+          let v = 0; for (let j = k - 20; j < k; j++) v += list[j].volume;
+          const sh = shares[sym] ? shares[sym][0] : null;
+          picks[day].push({ sym, prev: y.close, avgVol: v / 20, up: b.high / y.close, shares: sh });
+        }
+      }
+    }
+    for (const d of tradeDays) picks[d] = picks[d].sort((a, b) => b.up - a.up).slice(0, 80);
+    return { tradeDays, prevDay, picks };
+  }
+
+  // every setup that broke out on one stock in one day, with the facts the variants need to pick from
+  function signals(p, one, day, opt) {
+    const C = addMacd(one.map(b => ({ ...b, min: etMin(b.time * 1000) })));
+    let e = null, vol = 0, hod = 0;
+    for (const c of C) { e = e == null ? c.close : e + (c.close - e) * 0.2; c.ema = e; vol += c.volume; c.cum = vol; hod = Math.max(hod, c.high); c.hod = hod; }
+    const out = [];
+    for (let k = 8; k < C.length; k++) {
+      const b = C[k]; if (b.min < 420 || b.min >= 660) continue;
+      const d = setup(C.slice(0, k), opt);
+      if (d.skip) continue;
+      if (!(b.high > d.trigger)) continue;
+      const fill = Math.max(b.open, d.entry);
+      if (fill - d.entry > RULES.chase * d.risk) continue;
+      out.push({ k, t: b.time, min: b.min, d, fill, C, p, prevC: C[k - 1] });
+    }
+    return out;
+  }
+
+  function simulate(sig, v) {
+    const { C, k, d } = sig, entry = sig.fill * (1 + SLIP), stop0 = d.stop, R = entry - stop0;
+    let held = 1, pnl = 0, stop = stop0, trimmed = false, how = '', exitT = null;
+    const target = d.entry + 2 * d.risk;
+    const out = (px, t, why) => { pnl += held * (px - entry); held = 0; exitT = t; how = (trimmed ? 'half at 2:1, then ' : '') + why; };
+    // the entry candle itself: if it closed under the stop, it stopped out there
+    if (C[k].close <= stop) out(stop * (1 - SLIP), C[k].time, 'stopped in the entry candle');
+    for (let j = k + 1; held > 0 && j < C.length; j++) {
+      const b = C[j];
+      if (b.min >= v.flat) { out(b.open * (1 - SLIP), b.time, '11:30 sell-off'); break; }
+      if (b.low <= stop) { out(Math.min(stop, b.open) * (1 - SLIP), b.time, stop >= entry ? 'breakeven / trailing stop' : 'stop'); break; }
+      if (!trimmed && b.high >= target) {
+        const px = Math.max(target, b.open);
+        if (v.exit === 'all') { out(px, b.time, '2:1 target'); break; }
+        pnl += 0.5 * (px - entry); held = 0.5; trimmed = true; stop = Math.max(stop, entry + 0.01);
+      }
+      if (trimmed) { const tr = b.ema * 0.995; if (tr > stop && tr < b.close) stop = tr; }
+      if (v.red && b.close < b.open && (b.open - b.close) >= R) { out(b.close * (1 - SLIP), b.time, 'big red candle'); break; }
+      if (v.bail > 0 && !trimmed && b.time + 60 - C[k].time >= v.bail * 60 && b.close < entry + 0.5 * R) { out(b.close * (1 - SLIP), b.time, `not working after ${v.bail} min`); break; }
+    }
+    if (held > 0) { const last = C[C.length - 1]; out(last.close * (1 - SLIP), last.time, '11:30 sell-off'); }
+    return { day: sig.p.day, sym: sig.p.sym, t: sig.t * 1000, tmin: sig.min, entry, stop: stop0, target, r: pnl / R, gbp: 1000 * pnl / entry, how, price: entry,
+      chg: sig.chg, rv: sig.rv, rank: sig.rank, stopC: Math.round(R * 100), pullback: d.pullback, exit: exitT * 1000, mins: exitT ? Math.round((exitT - sig.t) / 60) : 0 };
+  }
+
+  function stats(list) {
+    const n = list.length, w = list.filter(t => t.r > 0), l = list.filter(t => t.r <= 0);
+    const gw = w.reduce((a, t) => a + t.r, 0), gl = -l.reduce((a, t) => a + t.r, 0), tot = gw - gl;
+    const gbp = list.reduce((a, t) => a + t.gbp, 0), wu = w.reduce((a, t) => a + t.gbp, 0), lu = l.reduce((a, t) => a + t.gbp, 0);
+    let eq = 0, peak = 0, dd = 0; for (const t of list.slice().sort((a, b) => a.t - b.t)) { eq += t.gbp; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); }
+    const days = new Set(list.map(t => t.day)).size;
+    return { n, win: n ? w.length / n : null, avgR: n ? tot / n : null, totalR: tot, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : null), gbp, avgWin: w.length ? wu / w.length : null, avgLoss: l.length ? lu / l.length : null, maxDD: dd, days };
+  }
+  const bucket = (list, key, edges, label) => edges.slice(0, -1).map((lo, i) => { const hi = edges[i + 1]; return { label: label(lo, hi), ...stats(list.filter(t => t[key] >= lo && t[key] < hi)) }; });
+  const hhmm = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+
+  async function run(opts) {
+    const days = Math.min(250, Math.max(5, +opts.days || 250));
+    const gen = ++job.gen, mine = () => gen === job.gen;
+    Object.assign(job, { running: true, error: '', result: null, at: Date.now(), tick: Date.now() });
+    try {
+      const U = await universe(days, mine); if (!U) return;
+      const { tradeDays, prevDay, picks } = U;
+      const results = VARIANTS.map(v => ({ ...v, trades: [], stopped: 0 }));
+      let done = 0, next = 0, stocks = 0;
+      async function worker() {
+        while (next < tradeDays.length) {
+          const day = tradeDays[next++], list = picks[day];
+          if (list.length && mine()) {
+            const t0 = nyUtc(day, 240), t1 = nyUtc(day, 690);
+            const m1 = {};
+            for (let i = 0; i < list.length; i += 40) Object.assign(m1, await bars(list.slice(i, i + 40).map(p => p.sym), '1Min', new Date(t0).toISOString(), new Date(t1).toISOString()));
+            let news = new Map();
+            try { for (let i = 0; i < list.length; i += 40) { const h = await newsFor(list.slice(i, i + 40).map(p => p.sym), t0 - 24 * 3600e3, t1); for (const [s, ts] of h) news.set(s, (news.get(s) || []).concat(ts)); } } catch {}
+            // per stock: candles, and a quick "price and volume at minute t" lookup for ranking
+            const S = list.map(p0 => ({ p: { ...p0, day }, C: m1[p0.sym] || [] })).filter(x => x.C.length > 20);
+            stocks += S.length;
+            const at = (x, tSec) => { // last finished candle before tSec
+              let lo = 0, hi = x.C.length - 1, r = -1;
+              while (lo <= hi) { const m = (lo + hi) >> 1; if (x.C[m].time < tSec) { r = m; lo = m + 1; } else hi = m - 1; }
+              if (r < 0) return null; let cum = 0; for (let i = 0; i <= r; i++) cum += x.C[i].volume; return { price: x.C[r].close, cum };
+            };
+            const rankAt = (sym, tSec) => {
+              const rows = [];
+              for (const x of S) { const a = at(x, tSec); if (!a || a.cum < 1e5 || a.price < 1 || a.price > 20) continue; rows.push([x.p.sym, a.price / x.p.prev]); }
+              rows.sort((a, b) => b[1] - a[1]); const i = rows.findIndex(r => r[0] === sym); return i < 0 ? 999 : i + 1;
+            };
+            // signals, worked out once per stock for each MACD / stop combination the variants use
+            const sigCache = new Map();
+            const sigsFor = (x, v) => {
+              const key = x.p.sym + '|' + v.macd + '|' + v.maxStop;
+              if (!sigCache.has(key)) {
+                const list = signals(x.p, x.C, day, { noMacd: !v.macd, maxStop: v.maxStop });
+                for (const s of list) {
+                  const a = { price: s.prevC.close, cum: s.C.slice(0, s.k).reduce((q, c) => q + c.volume, 0) };
+                  s.chg = (a.price / x.p.prev - 1) * 100;
+                  s.rv = x.p.avgVol ? a.cum / (x.p.avgVol * expectedFrac(s.t * 1000)) : 0;
+                  s.rank = rankAt(x.p.sym, s.t);
+                  s.price = a.price;
+                  s.hasNews = (news.get(x.p.sym) || []).some(t => t <= s.t * 1000 && t > s.t * 1000 - 24 * 3600e3);
+                }
+                sigCache.set(key, list);
+              }
+              return sigCache.get(key);
+            };
+            for (const r of results) {
+              const cands = [];
+              for (const x of S) {
+                if (r.float > 0 && x.p.shares && x.p.shares > r.float * 1e6) continue;
+                for (const s of sigsFor(x, r)) {
+                  if (s.min < r.start || s.min >= r.end) continue;
+                  if (s.price < 1 || s.price > 20) continue;
+                  if (s.chg < (s.min < 570 ? 20 : 10)) continue;
+                  if (s.rv < 5) continue;
+                  if (s.rank > r.top) continue;
+                  if (r.news && !s.hasNews) continue;
+                  cands.push(s);
+                }
+              }
+              cands.sort((a, b) => a.t - b.t);
+              let freeAt = 0, lostGbp = 0, losers = 0, n = 0, stopped = false;
+              for (const s of cands) {
+                if (r.limits) {
+                  if (stopped || n >= 10) break;
+                  if (s.t * 1000 < freeAt) continue; // one trade open at a time
+                }
+                const tr = simulate(s, r); r.trades.push(tr); n++;
+                freeAt = tr.exit + 60e3;
+                if (tr.gbp < 0) { losers++; lostGbp += tr.gbp; }
+                else lostGbp += tr.gbp;
+                if (r.limits && (losers >= 3 || lostGbp <= -100)) { stopped = true; r.stopped++; }
+              }
+            }
+          }
+          done++;
+          if (!mine()) return;
+          job.progress = `Testing day by day: ${done} of ${tradeDays.length} done`; job.tick = Date.now();
+          await new Promise(r => setImmediate(r));
+        }
+      }
+      await Promise.all([worker(), worker(), worker()]);
+      if (!mine()) return;
+      for (const r of results) Object.assign(r, stats(r.trades));
+      const main = results.find(r => r.main), t = main.trades;
+      job.result = {
+        days: tradeDays.length, from: tradeDays[0], to: tradeDays[tradeDays.length - 1], stocks,
+        variants: results.map(({ trades, ...r }) => r),
+        byMonth: [...new Set(t.map(x => x.day.slice(0, 7)))].sort().map(mo => ({ label: mo, ...stats(t.filter(x => x.day.startsWith(mo))) })),
+        byTime: bucket(t, 'tmin', [420, 480, 540, 570, 600, 630, 660], (lo, hi) => `${hhmm(lo)}–${hhmm(hi)} NY`),
+        byPrice: bucket(t, 'price', [1, 2, 3, 5, 10, 21], (lo, hi) => `$${lo}–$${hi === 21 ? 20 : hi}`),
+        byStop: bucket(t, 'stopC', [0, 6, 11, 21, 31], (lo, hi) => `${lo}–${hi - 1} cents`),
+        byRank: bucket(t, 'rank', [1, 2, 3, 4, 6], (lo, hi) => hi - lo === 1 ? `#${lo} gainer` : `#${lo}–${hi - 1} gainer`),
+        how: t.reduce((a, x) => { a[x.how] = (a[x.how] || 0) + 1; return a; }, {}),
+        trades: t.slice().sort((a, b) => b.t - a.t),
+      };
+      job.progress = 'Done';
+      log(`Ross backtest finished: ${tradeDays.length} days, ${stocks} stock-days, your rules ${main.n} trades £${Math.round(main.gbp)} at £1,000/trade`);
+    } catch (e) { if (mine()) { job.error = e.message; job.progress = ''; } log('Ross backtest failed: ' + e.message); }
+    finally { if (mine()) job.running = false; }
+  }
+
+  async function handle(req, res, p, readBody, json) {
+    if (p !== '/api/ross/backtest') return false;
+    if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
+    if (req.method === 'POST') {
+      const s = getSettings();
+      if (!(s.alpacaKey && s.alpacaSecret)) { json(res, 400, { error: 'Add your Alpaca keys in Settings first.' }); return true; }
+      if (job.running && Date.now() - job.tick < 10 * 60e3) { json(res, 409, { error: 'This backtest is already running.' }); return true; }
+      let b = {}; try { b = JSON.parse(await readBody(req) || '{}'); } catch {}
+      run(b);
+    }
+    json(res, 200, { running: job.running, progress: job.progress, error: job.error, result: job.result, at: job.at });
+    return true;
+  }
+  return { handle, _test: { signals, simulate, stats } };
+}
+
+module.exports = { DEFAULTS, RULES, VARIANTS, setup, addMacd, makeStrategies, startRossBacktest };
