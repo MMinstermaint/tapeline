@@ -231,7 +231,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label>Risk per trade ($)<input type="number" name="risk" min="1" step="1"></label>
       <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
       <label>Stop for the day after losing ($)<input type="number" name="maxLoss" min="1" step="1"></label>
-      <label>Most to spend on one trade ($)<input type="number" name="maxPos" min="10" step="100"><small class="help">Not used when sizing by % of the account</small></label>
+      <label>Most to spend on one trade ($)<input type="number" name="maxPos" min="0" step="100"><small class="help">Not used when sizing by % of the account</small></label>
       <label title="Each trade spends this many £ plus everything the bot has made since you set it (minus any losses). Make £100 on the first day and the next trades use £1,100. 0 = off.">Stake per trade (£, grows with profits, 0 = off)<input type="number" name="stakeGbp" min="0" step="50"><small class="help" id="stakeHint"></small></label>
       <label title="Each trade buys this % of the paper account's value, so as the account grows each trade gets bigger (compounding). 0 = off: size from the risk above.">Position, % of the account (compounds, 0 = off)<input type="number" name="posPct" min="0" max="100" step="0.5"><small class="help" id="posPctHint"></small></label>
       <label title="0 = use the $ limit">Stop for the day after losing (% of account, 0 = use $)<input type="number" name="lossPct" min="0" max="100" step="0.1"></label>

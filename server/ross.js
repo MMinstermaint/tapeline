@@ -29,12 +29,14 @@ const DEFAULTS = {
   candle: 1, stopAt: 'own', trail: 'half', targetR: 2, beAtR: 2, timeStopMins: 5,
   maxStopPct: 50, maxStopCents: 30,
   pillars: 3, preChg: 20,                // any 3 of the 5 pillars (price, up %, rel vol, float, news); 20%+ up counts in pre-market
+  oneRed: false,                         // only the "1 small red candle after a breakout" pattern
 };
 
 // MACD (12, 26, 9) on candle closes; adds .macd and .sig to each candle
 function addMacd(C) {
-  let a = null, b = null, s = null;
+  let a = null, b = null, s = null, e = null;
   for (const c of C) {
+    e = e == null ? c.close : e + (c.close - e) * 0.2; if (c.ema == null) c.ema = e; // 9 EMA
     a = a == null ? c.close : a + (c.close - a) * (2 / 13);
     b = b == null ? c.close : b + (c.close - b) * (2 / 27);
     c.macd = a - b; s = s == null ? c.macd : s + (c.macd - s) * 0.2; c.sig = s;
@@ -57,6 +59,15 @@ function setup(C, opt = {}) {
   let hod = 0; for (let i = 0; i < p; i++) hod = Math.max(hod, C[i].high);
   if (peak.high < hod * 0.98) return { skip: 'pulled back from below the high of day' };
   if (opt.newHod && !(peak.high > hod)) return { skip: 'the push did not make a new high of day' };
+  // Joshua's example (2026-12-10): a breakout to a new high, then exactly 1 small red candle that holds above the 9 EMA
+  if (opt.oneRed) {
+    const r = pull[0];
+    if (pull.length !== 1) return { skip: 'wants exactly 1 pullback candle' };
+    if (!(r.close < r.open)) return { skip: 'the pullback candle is not red' };
+    if (!(peak.close > peak.open) || (r.open - r.close) > 0.5 * (peak.close - peak.open)) return { skip: 'the red candle is not small next to the breakout candle' };
+    if (!(peak.high > hod)) return { skip: 'the push did not break out to a new high of day' };
+    if (r.ema != null && r.low < r.ema) return { skip: 'the red candle dipped under the 9 EMA' };
+  }
   const run = C.slice(Math.max(0, p - R.lookback), p + 1), base = Math.min(...run.map(c => c.low));
   const surge = (peak.high / base - 1) * 100;
   if (surge < R.surgePct) return { skip: `move up only ${surge.toFixed(1)}% (needs ${R.surgePct}%+)` };
@@ -95,7 +106,7 @@ function makeStrategies(getCfg) {
         const done = addMacd(c.slice(0, -1).map(b => ({ ...b })));
         const today = done.filter(b => etInfo(b.time * 1000).day === day);
         const cfg = getCfg();
-        const d = setup(today, { maxStop: (cfg.maxStopCents || 30) / 100 });
+        const d = setup(today, { maxStop: (cfg.maxStopCents || 30) / 100, oneRed: !!cfg.oneRed });
         if (d.skip) return d;
         const price = s.price;
         if (!(price > d.trigger)) return { skip: 'waiting for the break' };
@@ -135,7 +146,7 @@ const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60)
 function baseFrom(c) {
   return { top: c.topGainers > 0 ? c.topGainers : 30, pillars: c.pillars > 0 ? c.pillars : 5, minPrice: c.minPrice, maxPrice: c.maxPrice, minChg: c.minChg,
     preChg: c.preChg > 0 ? Math.max(c.minChg, c.preChg) : c.minChg, minRv: c.minRv, maxFloat: c.maxFloat, needNews: !!c.needNews, macd: true,
-    maxStop: (c.maxStopCents || 30) / 100, bail: c.timeStopMins || 0, targetR: c.targetR > 0 ? c.targetR : 2, exit: c.trail === 'off' ? 'all' : 'half', red: false,
+    maxStop: (c.maxStopCents || 30) / 100, bail: c.timeStopMins || 0, targetR: c.targetR > 0 ? c.targetR : 2, exit: c.trail === 'off' ? 'all' : 'half', red: false, oneRed: !!c.oneRed,
     start: c.startET, end: c.endET, flat: c.flatET > 0 ? c.flatET : 955, limits: true, maxOpen: c.maxOpen || 0, maxTrades: c.maxTrades || 99,
     maxLosers: c.maxLosers || 0, maxLossGbp: c.maxLossGbp || 0, pos: c.posGbp > 0 ? c.posGbp : 1000 };
 }
@@ -164,6 +175,13 @@ function variantsFor(b) {
     { id: 'close', name: 'Wait for a 1 min close above the pullback high', closeAbove: true },
     { id: 'combo', name: 'All of: 15c / 5% stop, above VWAP + 9 EMA, new high of day, 3x volume', maxStop: Math.min(b.maxStop, 0.15), maxStopPct: 5, vwap: true, newHod: true, volSpike: 3 },
     { id: 'combo5', name: 'Same, with all 5 pillars', maxStop: Math.min(b.maxStop, 0.15), maxStopPct: 5, vwap: true, newHod: true, volSpike: 3, pillars: 5 },
+    // Joshua's example chart (2026-12-10)
+    ...(b.oneRed ? [{ id: 'anyPull', name: 'Any 1-3 candle pullback (not just 1 small red)', oneRed: false, group: 'Your example: 1 small red candle after a breakout' }]
+      : [{ id: 'oneRed', name: '1 small red candle after a new high, holding the 9 EMA', oneRed: true, group: 'Your example: 1 small red candle after a breakout' }]),
+    { id: 'oneRedVwap', name: '1 small red, and above VWAP', oneRed: true, vwap: true },
+    { id: 'oneRed15', name: '1 small red, max stop 15 cents', oneRed: true, maxStop: Math.min(b.maxStop, 0.15) },
+    { id: 'oneRedTop10', name: '1 small red, top 10 gainers', oneRed: true, top: 10 },
+    { id: 'oneRedNoBail', name: '1 small red, no bail out', oneRed: true, bail: 0 },
   ];
   return v.map(x => ({ ...b, ...x }));
 }
@@ -324,7 +342,7 @@ function startRossBacktest({ getSettings, log }) {
             // signals, worked out once per stock for each MACD / stop combination the variants use
             const sigCache = new Map();
             const sigsFor = (x, v) => {
-              const o = { noMacd: !v.macd, maxStop: v.maxStop, maxStopPct: v.maxStopPct || 0, vwap: !!v.vwap, newHod: !!v.newHod, volSpike: v.volSpike || 0, closeAbove: !!v.closeAbove };
+              const o = { noMacd: !v.macd, maxStop: v.maxStop, maxStopPct: v.maxStopPct || 0, vwap: !!v.vwap, newHod: !!v.newHod, volSpike: v.volSpike || 0, closeAbove: !!v.closeAbove, oneRed: !!v.oneRed };
               const key = x.p.sym + '|' + JSON.stringify(o);
               if (!sigCache.has(key)) {
                 const list = signals(x.p, x.C, day, o);

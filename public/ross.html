@@ -103,7 +103,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
   <div class="card"><h2>Strategy: Ross Cameron micro pullback</h2>
     <ol class="help" style="margin:0;padding-left:18px;color:var(--ink);font-size:13.5px;line-height:1.6">
       <li><b>Stocks:</b> <span id="rStocks"></span></li>
-      <li><b>Entry (1 minute candles):</b> after a strong push up near the high of day, 1 to 3 candles pull back on lighter volume. It buys when price breaks the high of the last pullback candle (the first candle to make a new high), with MACD positive.</li>
+      <li><b>Entry (1 minute candles):</b> <span id="rEntry">after a strong push up near the high of day, 1 to 3 candles pull back on lighter volume.</span> It buys when price breaks the high of the last pullback candle (the first candle to make a new high), with MACD positive.</li>
       <li><b>Stop:</b> just under the pullback low. Skipped if that's more than <span id="rStop"></span> cents away.</li>
       <li><b>Exits:</b> sells half at 2:1 and moves the stop to breakeven, then trails the rest under the 1 minute 9 EMA. If it isn't at least half way to the target after <span id="rBail"></span> minutes, it sells (breakout or bail out).</li>
       <li><b>Day:</b> <span id="rDay"></span></li>
@@ -143,8 +143,8 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
     <h2>Bot settings</h2>
     <p class="help">Saved straight away when you press Save, even while the bot is running. Only this bot uses them.</p>
     <div class="row">
-      <label>Position per trade (£)<input type="number" name="posGbp" min="10" step="50"></label>
-      <label>Stop for the day after losing (£)<input type="number" name="maxLossGbp" min="1" step="10"></label>
+      <label>Position per trade (£)<input type="number" name="posGbp" min="0" step="50"></label>
+      <label>Stop for the day after losing (£)<input type="number" name="maxLossGbp" min="0" step="10"></label>
       <label>…or after this many losing trades<input type="number" name="maxLosers" min="0" step="1"></label>
       <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
       <label>Trades open at once<input type="number" name="maxOpen" min="0" step="1"></label>
@@ -156,6 +156,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
       <label>Sell everything at (New York)<input type="time" id="flatET" min="04:00" max="16:00"><small class="help" id="flatUk"></small></label>
       <label>Bail out after (minutes, 0 = off)<input type="number" name="timeStopMins" min="0" step="1"></label>
       <label>Max stop (cents)<input type="number" name="maxStopCents" min="1" step="1"></label>
+      <label>Entry pattern<select name="oneRed"><option value="0">Any 1-3 candle pullback</option><option value="1">Only 1 small red candle after a breakout</option></select></label>
       <label>Target, times the risk<input type="number" name="targetR" min="1" step="0.5"></label>
       <label>Skip if the spread is over (%)<input type="number" name="maxSpread" min="0" step="0.1"></label>
     </div>
@@ -205,6 +206,7 @@ function render(j){
   $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
   $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=({pre:'US pre-market',regular:'US market open',post:'US after-hours'}[j.session]||'US market closed')+` · sells all at ${nyToUk(c.flatET||j.flatAt)}`;
   $('rStocks').textContent=`one of the top ${c.topGainers||30} % gainers right now, meeting at least ${c.pillars||5} of the 5 pillars: price $${c.minPrice}–$${c.maxPrice} (always needed), up ${c.minChg}%+ today (${c.preChg||c.minChg}%+ in pre-market), relative volume ${c.minRv}x+, float under ${c.maxFloat}M, news in the last 24 hours.`;
+  $('rEntry').textContent=c.oneRed?'after a breakout to a new high of day, exactly 1 small red candle (body under half the breakout candle) on lighter volume, holding above the 9 EMA.':'after a strong push up near the high of day, 1 to 3 candles pull back on lighter volume.';
   $('rStop').textContent=c.maxStopCents;$('rBail').textContent=c.timeStopMins;
   $('rDay').textContent=`new trades ${nyToUk(c.startET)}–${nyToUk(c.endET)} UK (${hm(c.startET)}–${hm(c.endET)} New York), ${c.maxOpen||'any number of'} trade${c.maxOpen===1?'':'s'} open at a time, £${c.posGbp} a trade (at $${fx.toFixed(3)} per £${j.fxLive?', today\'s rate':''}). Stops for the day after £${c.maxLossGbp} lost or ${c.maxLosers} losing trades. Anything left is sold at ${nyToUk(c.flatET||j.flatAt)} UK.`;
   $('fxNow').textContent=`Using $${fx.toFixed(3)} per £ now`;
@@ -212,13 +214,13 @@ function render(j){
   $('log').innerHTML=j.log.length?j.log.map(l=>`<div class="${esc(l.kind)}"><span class="t">${uk(l.t)}</span><span>${esc(l.msg)}</span></div>`).join(''):'<div class="skip">Nothing yet. When the bot is running it writes every trade, and every setup it skips, here.</div>';
   if(!formFilled){fill(c);formFilled=true}
 }
-function fill(c){const f=$('setForm');for(const k of NUMS)f.elements[k].value=c[k]??0;$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);$('flatET').value=hm(c.flatET||960);ukHint()}
+function fill(c){const f=$('setForm');for(const k of NUMS)f.elements[k].value=c[k]??0;f.elements.oneRed.value=c.oneRed?'1':'0';$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);$('flatET').value=hm(c.flatET||960);ukHint()}
 function ukHint(){for(const k of ['start','end','flat']){const v=$(k+'ET').value;$(k+'Uk').textContent=v?'= '+nyToUk(toMin(v))+' UK':''}}
 for(const k of ['start','end','flat'])$(k+'ET').oninput=ukHint;
 async function refresh(){try{render(await api())}catch(e){$('warn').hidden=false;$('warn').textContent='Can’t reach Tapeline: '+e.message}}
 async function act(action){try{render(await api({action}));toast(action==='on'?'Ross bot started (paper money)':action==='pause'?'Paused: no new trades':'Stopping: cancelling orders and selling')}catch(e){toast(e.message)}}
 $('startBtn').onclick=()=>act('on');$('pauseBtn').onclick=()=>act('pause');$('stopBtn').onclick=()=>act('stop');
-$('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};for(const k of NUMS)s[k]=f.elements[k].value;
+$('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};for(const k of NUMS)s[k]=f.elements[k].value;s.oneRed=f.elements.oneRed.value==='1';
   for(const k of ['start','end','flat'])if($(k+'ET').value)s[k+'ET']=toMin($(k+'ET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
 refresh();setInterval(refresh,3000);
