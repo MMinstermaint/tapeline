@@ -114,7 +114,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
 <main class="wrap">
   <div>
     <div class="bar">
-      <select id="mkSel" title="Market"><option value="us500">US 500</option><option value="ustech">US Tech 100 (Nasdaq)</option><option value="wallst">Wall Street</option></select>
+      <select id="mkSel" title="Market"><option value="us500">US 500</option><option value="ustech">US Tech 100 (Nasdaq)</option><option value="wallst">Wall Street</option><option value="smallcap">Small-cap gapper (momentum)</option></select>
       <button id="newBtn" class="pri">New random day</button>
       <input id="dateIn" type="date" title="Or pick a date" min="2016-01-04">
       <button id="dateBtn">Load date</button>
@@ -134,7 +134,7 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
       <span class="grow"></span>
       <button id="revealBtn">Reveal date</button>
     </div>
-    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min, A = jump back to the current price (the ⤓ Auto button). Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it. <b>ORB setup</b> marks the video's setup on 5-minute candles: a close outside the opening range that leaves a gap, the retest, then the engulfing candle to enter on (arrow), with the stop at the swing and a 2R target. It only uses finished candles, so it never peeks ahead.</p>
+    <p class="help">A random day since 2016, stopped just after the first 15-minute candle. Prices are the S&amp;P 500, Nasdaq 100 and Dow ETFs converted to IG points, so they track IG's US 500, US Tech 100 and Wall Street closely but not to the point (US Tech 100 can be about 1% off). Times are UK time. Inside each minute the real open, high, low and close are kept; the second-by-second path between them is made up. Fast forward stops if your bet closes or your order fills. Space = play/pause, right arrow = +1 min, A = jump back to the current price (the ⤓ Auto button). Measure: click the 📏 button (or hold Shift) and click two points. Drag a red stop or green target line to move it. <b>ORB setup</b> marks the video's setup on 5-minute candles: a close outside the opening range that leaves a gap, the retest, then the engulfing candle to enter on (arrow), with the stop at the swing and a 2R target. It only uses finished candles, so it never peeks ahead. <b>Small-cap gapper:</b> one of that day's top 5 % gainers ($1–$20) since 2019, starting at 07:00 New York (12:00 UK) on 1 minute candles. Prices are in cents, like IG's US share bets, so 1 point = 1 cent.</p>
   </div>
   <aside>
     <div class="card">
@@ -153,6 +153,11 @@ details#more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}de
         <div class="mk" id="orQuick" style="margin:-2px 0 8px"><button data-q="hi">OR high</button><button data-q="lo">OR low</button></div>
       </details>
       <p id="tMsg" class="help"></p>
+    </div>
+    <div class="card" id="scCard" hidden style="margin-top:12px">
+      <h2 style="margin-bottom:6px">Stock <span class="help" id="scRank"></span></h2>
+      <div class="stats" id="scStats" style="margin-bottom:6px"></div>
+      <div class="help" id="scNews" style="margin:0;max-height:150px;overflow:auto"></div>
     </div>
     <div class="card" id="posCard" hidden style="margin-top:12px">
       <h2 id="posTitle">Your bet</h2>
@@ -263,7 +268,7 @@ function draw(full){
   if(LV.vwap){let pv=0,vv=0;const m=new Map();for(const b of today){if(etMin(b.time)<570)continue;pv+=(b.high+b.low+b.close)/3*b.volume;vv+=b.volume;if(vv)m.set(ct(Math.floor(b.time/(tf*60))*tf*60),pv/vv)}
     vwapS.setData([...m].map(([time,value])=>({time,value})))}
   else vwapS.setData([]);
-  drawLines();quote();clock();zones();
+  drawLines();quote();clock();zones();scInfo(today);
   if(full)chart.timeScale().scrollToRealTime();
 }
 // Auto: latest candles back in view (keeps the zoom unless it's very zoomed out) and the price scale fits the price again
@@ -305,6 +310,18 @@ function countdown(){
   el.hidden=false;el.textContent=(rem>=3600?Math.floor(rem/3600)+':':'')+String(Math.floor(rem%3600/60)).padStart(rem>=3600?2:2,'0')+':'+String(rem%60).padStart(2,'0');
   el.style.top=(y+11)+'px';el.style.background=up?'var(--up)':'var(--down)';
 }
+// small-cap mode: the 5 pillars as they stand at the replay time, and the news so far
+function scInfo(today){
+  const D=ST.D,card=$('scCard');if(!D||D.market!=='smallcap'){card.hidden=true;return}card.hidden=false;
+  const p=price(),pc=D.prevClose,vol=today.reduce((a,b)=>a+b.volume,0),m=etMin(nowSec());
+  const frac=m<570?Math.max(0.01,0.08*(m-240)/330):m<960?0.08+0.87*(1-Math.pow(1-(m-570)/390,1.5)):1,rv=D.avgVol?vol/(D.avgVol*frac):null;
+  const up=p!=null&&pc?(p/100/pc-1)*100:null,f=(k,v,ok)=>`<div><small>${k}</small><b class="${ok==null?'':ok?'pos':'neg'}">${v}</b></div>`;
+  const nw=(D.news||[]).filter(n=>n.t/1000<=nowSec());
+  $('scRank').textContent=`#${D.rank} gainer that day`;
+  $('scStats').innerHTML=f('Price',p!=null?'$'+(p/100).toFixed(2):'–',p!=null?p>=100&&p<=2000:null)+f('Up on the day',up!=null?(up>=0?'+':'')+up.toFixed(0)+'%':'–',up!=null?up>=10:null)+
+    f('Relative volume',rv!=null?rv.toFixed(1)+'x':'–',rv!=null?rv>=5:null)+f('Volume so far',vol>=1e6?(vol/1e6).toFixed(1)+'M':Math.round(vol/1e3)+'K')+f('News',nw.length?nw.length+' headline'+(nw.length>1?'s':''):'none yet',nw.length>0);
+  $('scNews').innerHTML=nw.length?nw.slice().reverse().map(n=>`<div style="margin-bottom:4px"><b class="num">${hhmm(n.t/1000,'Europe/London')}</b> ${esc(n.text)}</div>`).join(''):'';
+}
 function clock(){countdown();jumpState();const t=nowSec(),ss=':'+String(Math.floor(t)%60).padStart(2,'0');$('clock').textContent=`UK ${hhmm(t,'Europe/London')}${ss} · New York ${hhmm(t,'America/New_York')}${ss}`;
   $('dayLbl').textContent=ST.revealed?`${ST.D.name} · ${nice(ST.D.date)}`:`${ST.D.name} · mystery day`}
 
@@ -314,15 +331,19 @@ async function loadDay(date){
   if(ST.pos)closePos('new day');ST.order=null;
   $('newBtn').disabled=true;$('tMsg').textContent='';toast('Loading a day of prices…');
   try{
+    if($('mkSel').value==='smallcap')toast('Finding that day\'s top gainers… this can take 30 seconds');
     const D=await api('day?market='+$('mkSel').value+(date?'&date='+date:''));
     ST.D=D;ST.revealed=!!date;ST.sess=D.date+':'+Date.now().toString(36);
     // start just after the first 15 minute candle (09:45 New York)
-    ST.i=D.bars.findIndex(b=>etMin(b.time)>=585);if(ST.i<0)ST.i=D.bars.length;ST.s=0;
+    const sc=D.market==='smallcap';
+    // small caps start at 07:00 New York (12:00 UK), when Ross-style momentum trading begins, on 1 minute candles
+    ST.i=D.bars.findIndex(b=>etMin(b.time)>=(sc?420:585));if(ST.i<0)ST.i=D.bars.length;ST.s=0;
+    if(sc&&ST.tf!==1){ST.tf=1;$('tf').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.m===1))}
     const r=D.bars.filter(b=>{const m=etMin(b.time);return m>=570&&m<585});
     ST.orHi=r.length?Math.max(...r.map(b=>b.high)):null;ST.orLo=r.length?Math.min(...r.map(b=>b.low)):null;
     $('mName').innerHTML=esc(D.name)+' <span class="help">pretend bet</span>';
     if(!chart)initChart();
-    draw(true);toast('Paused after the first 15 minute candle. Press Play when ready.');
+    draw(true);toast(sc?`${D.ticker}: paused at 07:00 New York (12:00 UK). Press Play when ready.`:'Paused after the first 15 minute candle. Press Play when ready.');
   }catch(e){toast(e.message)}finally{$('newBtn').disabled=false}
 }
 $('newBtn').onclick=()=>loadDay();
