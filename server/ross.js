@@ -30,6 +30,7 @@ const DEFAULTS = {
   maxStopPct: 50, maxStopCents: 30,
   pillars: 3, preChg: 20,                // any 3 of the 5 pillars (price, up %, rel vol, float, news); 20%+ up counts in pre-market
   oneRed: false,                         // only the "1 small red candle after a breakout" pattern
+  frontSide: true,                       // only before MACD's first cross down since the stock started moving
 };
 
 // MACD (12, 26, 9) on candle closes; adds .macd and .sig to each candle
@@ -82,6 +83,17 @@ function setup(C, opt = {}) {
   if ((peak.high - low) > R.maxRetrace * (peak.high - base)) return { skip: 'pulled back too deep' };
   const last = C[n - 1];
   if (!opt.noMacd && !(last.macd > last.sig)) return { skip: 'MACD negative' };
+  // Ross (video A3sbJBOLGuI, 2026-12-10): only trade the front side of the move, from when the stock first
+  // spikes (first candle 10%+ over yesterday's close) until MACD first crosses back down
+  if (opt.frontSide) {
+    let start = -1;
+    if (opt.prev > 0) start = C.findIndex(c => c.high >= opt.prev * 1.1);
+    else { start = 0; for (let i = 1; i <= p; i++) if (C[i].low < C[start].low) start = i; } // no close known: from the low of day
+    if (start >= 0) {
+      let up = false;
+      for (let i = start; i < n; i++) { const c = C[i]; if (c.macd > c.sig) up = true; else if (up && c.macd < c.sig) return { skip: 'past the front side: MACD already crossed down since the stock started moving' }; }
+    }
+  }
   if (opt.vwap && !(last.vwap != null && last.close > last.vwap && last.close > last.ema)) return { skip: 'not above VWAP and the 9 EMA' };
   const trigger = last.high, entry = +(trigger + 0.01).toFixed(4), stop = +(low - 0.01).toFixed(4), risk = entry - stop;
   if (!(risk > 0)) return { skip: 'no room for a stop' };
@@ -106,7 +118,7 @@ function makeStrategies(getCfg) {
         const done = addMacd(c.slice(0, -1).map(b => ({ ...b })));
         const today = done.filter(b => etInfo(b.time * 1000).day === day);
         const cfg = getCfg();
-        const d = setup(today, { maxStop: (cfg.maxStopCents || 30) / 100, oneRed: !!cfg.oneRed });
+        const d = setup(today, { maxStop: (cfg.maxStopCents || 30) / 100, oneRed: !!cfg.oneRed, frontSide: cfg.frontSide !== false, prev: s.prev });
         if (d.skip) return d;
         const price = s.price;
         if (!(price > d.trigger)) return { skip: 'waiting for the break' };
@@ -146,7 +158,7 @@ const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60)
 function baseFrom(c) {
   return { top: c.topGainers > 0 ? c.topGainers : 30, pillars: c.pillars > 0 ? c.pillars : 5, minPrice: c.minPrice, maxPrice: c.maxPrice, minChg: c.minChg,
     preChg: c.preChg > 0 ? Math.max(c.minChg, c.preChg) : c.minChg, minRv: c.minRv, maxFloat: c.maxFloat, needNews: !!c.needNews, macd: true,
-    maxStop: (c.maxStopCents || 30) / 100, bail: c.timeStopMins || 0, targetR: c.targetR > 0 ? c.targetR : 2, exit: c.trail === 'off' ? 'all' : 'half', red: false, oneRed: !!c.oneRed,
+    maxStop: (c.maxStopCents || 30) / 100, bail: c.timeStopMins || 0, targetR: c.targetR > 0 ? c.targetR : 2, exit: c.trail === 'off' ? 'all' : 'half', red: false, oneRed: !!c.oneRed, frontSide: c.frontSide !== false,
     start: c.startET, end: c.endET, flat: c.flatET > 0 ? c.flatET : 955, limits: true, maxOpen: c.maxOpen || 0, maxTrades: c.maxTrades || 99,
     maxLosers: c.maxLosers || 0, maxLossGbp: c.maxLossGbp || 0, pos: c.posGbp > 0 ? c.posGbp : 1000 };
 }
@@ -182,6 +194,15 @@ function variantsFor(b) {
     { id: 'oneRed15', name: '1 small red, max stop 15 cents', oneRed: true, maxStop: Math.min(b.maxStop, 0.15) },
     { id: 'oneRedTop10', name: '1 small red, top 10 gainers', oneRed: true, top: 10 },
     { id: 'oneRedNoBail', name: '1 small red, no bail out', oneRed: true, bail: 0 },
+    // Ross's "highest win rate" small account rules (video A3sbJBOLGuI, 2026-12-10)
+    b.frontSide ? { id: 'anySide', name: 'Also after MACD has crossed down (not just the front side)', frontSide: false, group: 'Ross video: highest win rate rules' }
+      : { id: 'front', name: 'Front side only (before MACD first crosses down)', frontSide: true, group: 'Ross video: highest win rate rules' },
+    { id: 'win710', name: '07:00-10:00 only', frontSide: true, end: Math.min(b.end, 600) },
+    { id: 'vStop20', name: 'Max stop 20 cents', frontSide: true, maxStop: Math.min(b.maxStop, 0.20) },
+    { id: 'up50', name: 'Up 50%+ today', frontSide: true, minChg: Math.max(b.minChg, 50), preChg: Math.max(b.preChg, 50) },
+    { id: 'all5', name: 'All 5 pillars (news and float required)', frontSide: true, pillars: 5 },
+    { id: 'float5', name: 'Float under 5M', frontSide: true, maxFloat: 5 },
+    { id: 'video', name: 'All of the above (his small account rules)', frontSide: true, end: Math.min(b.end, 600), maxStop: Math.min(b.maxStop, 0.20), minChg: Math.max(b.minChg, 50), preChg: Math.max(b.preChg, 50), pillars: 5, maxFloat: 5 },
   ];
   return v.map(x => ({ ...b, ...x }));
 }
@@ -260,7 +281,7 @@ function startRossBacktest({ getSettings, log }) {
     const out = [];
     for (let k = 8; k < C.length; k++) {
       const b = C[k]; if (b.min < 420 || b.min >= 660) continue;
-      const d = setup(C.slice(0, k), opt);
+      const d = setup(C.slice(0, k), { ...opt, prev: p.prev });
       if (d.skip) continue;
       if (!(b.high > d.trigger)) continue;
       let fill = Math.max(b.open, d.entry);
@@ -342,7 +363,7 @@ function startRossBacktest({ getSettings, log }) {
             // signals, worked out once per stock for each MACD / stop combination the variants use
             const sigCache = new Map();
             const sigsFor = (x, v) => {
-              const o = { noMacd: !v.macd, maxStop: v.maxStop, maxStopPct: v.maxStopPct || 0, vwap: !!v.vwap, newHod: !!v.newHod, volSpike: v.volSpike || 0, closeAbove: !!v.closeAbove, oneRed: !!v.oneRed };
+              const o = { noMacd: !v.macd, maxStop: v.maxStop, maxStopPct: v.maxStopPct || 0, vwap: !!v.vwap, newHod: !!v.newHod, volSpike: v.volSpike || 0, closeAbove: !!v.closeAbove, oneRed: !!v.oneRed, frontSide: !!v.frontSide };
               const key = x.p.sym + '|' + JSON.stringify(o);
               if (!sigCache.has(key)) {
                 const list = signals(x.p, x.C, day, o);
