@@ -121,7 +121,7 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
     <div class="perfHead"><h2>Backtest: how would these rules have done?</h2><span class="grow"></span>
       <label style="font-size:12.5px;color:var(--mute)">Past <select id="btDays"><option value="20">20 days</option><option value="60">60 days</option><option value="125">6 months</option><option value="250" selected>1 year (slow)</option></select></label>
       <button class="primary" id="btRun" style="background:var(--sig);border-color:var(--sig)">Run backtest</button></div>
-    <p class="help">Replays the rules above on 1 minute candles, using only what was known at each minute (up %, relative volume, top 5 rank, news). £ results are for a £1,000 position a trade, with your daily limits (£100 or 3 losers, one trade at a time). Each fill pays 0.1% slippage. Float uses today's shares outstanding, as old float figures aren't available.</p>
+    <p class="help">Replays your saved settings below on 1 minute candles, using only what was known at each minute (up %, relative volume, gainer rank, news). Save your settings first, then run it. £ results use your position size and daily limits. Each fill pays 0.1% slippage. Float uses today's shares outstanding, as old float figures aren't available.</p>
     <p id="btStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
     <div id="btOut" hidden>
       <p id="btSum" style="margin:0 0 12px"></p>
@@ -132,9 +132,10 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
         <div><h2 style="font-size:14px">By price</h2><div class="tbl"><table><tbody id="btPrice"></tbody></table></div></div>
         <div><h2 style="font-size:14px">By stop size</h2><div class="tbl"><table><tbody id="btStop"></tbody></table></div></div>
         <div><h2 style="font-size:14px">By gainer rank</h2><div class="tbl"><table><tbody id="btRank"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By pillars met</h2><div class="tbl"><table><tbody id="btPil"></tbody></table></div></div>
         <div><h2 style="font-size:14px">How trades ended</h2><div class="tbl"><table><tbody id="btHow"></tbody></table></div></div>
       </div>
-      <h2 style="font-size:14px;margin-top:14px">Trades with your rules</h2>
+      <h2 style="font-size:14px;margin-top:14px">Trades with your settings</h2>
       <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Time (UK)</th><th>Stock</th><th class="n">Rank</th><th class="n">Up</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Target</th><th>Closed by</th><th class="n">Held</th><th class="n">R</th><th class="n">£</th></tr></thead><tbody id="btTrades"></tbody></table></div>
     </div>
   </section>
@@ -161,11 +162,12 @@ tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
     <div class="row">
       <label>Price from ($)<input type="number" name="minPrice" min="0" step="0.5"></label>
       <label>Price up to ($)<input type="number" name="maxPrice" min="0" step="1"></label>
-      <label>Up at least (%) today<input type="number" name="minChg" min="0" step="1"><small class="help">20%+ is always needed in pre-market</small></label>
+      <label title="A stock must meet at least this many of the 5 pillars: price range (always), up %, relative volume, float, news">Pillars needed (of 5)<input type="number" name="pillars" min="1" max="5" step="1"><small class="help">The price range always applies</small></label>
+      <label>Up at least (%) today<input type="number" name="minChg" min="0" step="1"></label>
+      <label>Up at least (%) in pre-market<input type="number" name="preChg" min="0" step="1"></label>
       <label>Relative volume at least (x)<input type="number" name="minRv" min="0" step="0.5"></label>
       <label>Only the top N gainers<input type="number" name="topGainers" min="0" step="1"></label>
       <label>Float under (millions, 0 = any)<input type="number" name="maxFloat" min="0" step="1"></label>
-      <label class="opt" style="align-self:end"><input type="checkbox" name="needNews"> Only stocks with news in the last 24 hours</label>
     </div>
     <p class="help">Pre-market (before 9:30 New York, 2:30pm UK) Alpaca only takes limit orders and won't trigger stops, so the bot watches the stop itself: keep Tapeline running (the web version always is). From 9:30 the stop sits with Alpaca. This bot and the 9 EMA bot share one paper account but never touch each other's trades.</p>
     <button type="submit" class="primary" style="background:var(--sig);border-color:var(--sig)">Save settings</button>
@@ -186,7 +188,7 @@ const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2
 const toMin=v=>{const [h,m]=String(v).split(':').map(Number);return h*60+m};
 function nyToUk(m){const d=new Date(),off=z=>new Date(d.toLocaleString('en-US',{timeZone:z}))-new Date(d.toLocaleString('en-US',{timeZone:'UTC'}));const diff=Math.round((off('Europe/London')-off('America/New_York'))/60000);return hm(((m+diff)%1440+1440)%1440)}
 const dayStr=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
-const NUMS=['posGbp','maxLossGbp','maxLosers','maxTrades','maxOpen','fx','timeStopMins','maxStopCents','targetR','maxSpread','minPrice','maxPrice','minChg','minRv','topGainers','maxFloat'];
+const NUMS=['pillars','preChg','posGbp','maxLossGbp','maxLosers','maxTrades','maxOpen','fx','timeStopMins','maxStopCents','targetR','maxSpread','minPrice','maxPrice','minChg','minRv','topGainers','maxFloat'];
 async function api(body){
   const r=await fetch('/api/ross',body?{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:{'X-Tapeline':'1'}});
   if(r.status===401){location.href='/login';return null}
@@ -202,7 +204,7 @@ function render(j){
   $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=`${j.losers??0} of ${c.maxLosers} losers allowed · £${c.posGbp} a trade`;
   $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
   $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=({pre:'US pre-market',regular:'US market open',post:'US after-hours'}[j.session]||'US market closed')+` · sells all at ${nyToUk(c.flatET||j.flatAt)}`;
-  $('rStocks').textContent=`$${c.minPrice}–$${c.maxPrice}, up ${c.minChg}%+ today (20%+ in pre-market), relative volume ${c.minRv}x+, ${c.maxFloat?'float under '+c.maxFloat+'M':'any float'}${c.needNews?', news in the last 24 hours':''}, and one of the top ${c.topGainers||'?'} % gainers right now.`;
+  $('rStocks').textContent=`one of the top ${c.topGainers||30} % gainers right now, meeting at least ${c.pillars||5} of the 5 pillars: price $${c.minPrice}–$${c.maxPrice} (always needed), up ${c.minChg}%+ today (${c.preChg||c.minChg}%+ in pre-market), relative volume ${c.minRv}x+, float under ${c.maxFloat}M, news in the last 24 hours.`;
   $('rStop').textContent=c.maxStopCents;$('rBail').textContent=c.timeStopMins;
   $('rDay').textContent=`new trades ${nyToUk(c.startET)}–${nyToUk(c.endET)} UK (${hm(c.startET)}–${hm(c.endET)} New York), ${c.maxOpen||'any number of'} trade${c.maxOpen===1?'':'s'} open at a time, £${c.posGbp} a trade (at $${fx.toFixed(3)} per £${j.fxLive?', today\'s rate':''}). Stops for the day after £${c.maxLossGbp} lost or ${c.maxLosers} losing trades. Anything left is sold at ${nyToUk(c.flatET||j.flatAt)} UK.`;
   $('fxNow').textContent=`Using $${fx.toFixed(3)} per £ now`;
@@ -210,13 +212,13 @@ function render(j){
   $('log').innerHTML=j.log.length?j.log.map(l=>`<div class="${esc(l.kind)}"><span class="t">${uk(l.t)}</span><span>${esc(l.msg)}</span></div>`).join(''):'<div class="skip">Nothing yet. When the bot is running it writes every trade, and every setup it skips, here.</div>';
   if(!formFilled){fill(c);formFilled=true}
 }
-function fill(c){const f=$('setForm');for(const k of NUMS)f.elements[k].value=c[k]??0;f.elements.needNews.checked=!!c.needNews;$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);$('flatET').value=hm(c.flatET||960);ukHint()}
+function fill(c){const f=$('setForm');for(const k of NUMS)f.elements[k].value=c[k]??0;$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);$('flatET').value=hm(c.flatET||960);ukHint()}
 function ukHint(){for(const k of ['start','end','flat']){const v=$(k+'ET').value;$(k+'Uk').textContent=v?'= '+nyToUk(toMin(v))+' UK':''}}
 for(const k of ['start','end','flat'])$(k+'ET').oninput=ukHint;
 async function refresh(){try{render(await api())}catch(e){$('warn').hidden=false;$('warn').textContent='Can’t reach Tapeline: '+e.message}}
 async function act(action){try{render(await api({action}));toast(action==='on'?'Ross bot started (paper money)':action==='pause'?'Paused: no new trades':'Stopping: cancelling orders and selling')}catch(e){toast(e.message)}}
 $('startBtn').onclick=()=>act('on');$('pauseBtn').onclick=()=>act('pause');$('stopBtn').onclick=()=>act('stop');
-$('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};for(const k of NUMS)s[k]=f.elements[k].value;s.needNews=f.elements.needNews.checked;
+$('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};for(const k of NUMS)s[k]=f.elements[k].value;
   for(const k of ['start','end','flat'])if($(k+'ET').value)s[k+'ET']=toMin($(k+'ET').value);
   try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
 refresh();setInterval(refresh,3000);
@@ -235,8 +237,8 @@ function renderBt(j){
   const r=j.result;$('btOut').hidden=!r;if(!r)return;
   $('btVar').innerHTML=r.variants.map(v=>`<tr style="${v.main?'font-weight:700':''}"><td>${esc(v.name)}</td><td class="n">${v.n}</td><td class="n">${PCT(v.win)}</td><td class="n pos">${gbp(v.avgWin)}</td><td class="n neg">${gbp(v.avgLoss)}</td><td class="n ${cls(v.avgR)}">${R(v.avgR)}</td><td class="n">${v.pf!=null?v.pf.toFixed(2):'–'}</td><td class="n ${cls(v.gbp)}">${v.n?gbp(v.gbp):'–'}</td><td class="n neg">${gbp(v.maxDD)}</td><td class="n">${v.stopped}</td></tr>`).join('');
   const m=r.variants.find(v=>v.main);
-  $('btSum').innerHTML=`${r.days} trading days (${esc(r.from)} to ${esc(r.to)}), ${r.stocks.toLocaleString('en-GB')} stock-days checked. Your rules: <b>${m.n} trades on ${m.days} days, ${PCT(m.win)} won, <span class="${cls(m.gbp)}">${gbp(m.gbp)}</span></b> at £1,000 a trade (${R(m.avgR)} a trade).`;
-  $('btMonth').innerHTML=rowsB(r.byMonth);$('btTime').innerHTML=rowsB(r.byTime);$('btPrice').innerHTML=rowsB(r.byPrice);$('btStop').innerHTML=rowsB(r.byStop);$('btRank').innerHTML=rowsB(r.byRank);
+  $('btSum').innerHTML=`${r.days} trading days (${esc(r.from)} to ${esc(r.to)}), ${r.stocks.toLocaleString('en-GB')} stock-days checked. Your settings: <b>${m.n} trades on ${m.days} days, ${PCT(m.win)} won, <span class="${cls(m.gbp)}">${gbp(m.gbp)}</span></b> at £${r.settings?r.settings.pos:1000} a trade (${R(m.avgR)} a trade).`;
+  $('btMonth').innerHTML=rowsB(r.byMonth);$('btTime').innerHTML=rowsB(r.byTime);$('btPrice').innerHTML=rowsB(r.byPrice);$('btStop').innerHTML=rowsB(r.byStop);$('btRank').innerHTML=rowsB(r.byRank);$('btPil').innerHTML=rowsB(r.byPillars||[]);
   $('btHow').innerHTML=Object.entries(r.how).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<tr><td>${esc(k)}</td><td class="n">${n}</td></tr>`).join('');
   $('btTrades').innerHTML=r.trades.length?r.trades.map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${new Date(t.t).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'})}</td><td><b>${esc(t.sym)}</b></td><td class="n">#${t.rank}</td><td class="n">${t.chg.toFixed(0)}%</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.mins}m</td><td class="n ${cls(t.r)}">${R(t.r)}</td><td class="n ${cls(t.gbp)}">${gbp(t.gbp)}</td></tr>`).join(''):'<tr><td colspan="12" style="color:var(--mute)">No trades</td></tr>';
 }

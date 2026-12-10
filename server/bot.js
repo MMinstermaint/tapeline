@@ -38,6 +38,8 @@ const DEFAULTS = {
   beAtR: 1,                            // move the stop to breakeven at this many R up (trailing modes)
   flatET: 0,                           // sell everything at this New York minute (0 = 10 minutes before the session ends)
   fx: 0,                               // US dollars per £ (0 = today's rate, looked up)
+  pillars: 0,                          // 0 = every stock rule must pass; 3 = any 3 of the 5 pillars (price, up %, rel vol, float, news)
+  preChg: 0,                           // up % needed in pre-market (0 = same as in regular hours)
 };
 
 // --- candles and indicators, worked out the same way as Tapeline's 1 and 5 minute charts ---
@@ -212,7 +214,24 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
     return new Map([...engine.S.values()].filter(s => s.price && s.prev && s.price >= c.minPrice && s.price <= c.maxPrice && (s.vol || 0) >= 1e5)
       .sort((x, y) => y.price / y.prev - x.price / x.prev).map((s, i) => [s.sym, i + 1]));
   }
+  // the 5 pillars for one stock right now: price in range (always, it's the bot's range), up %, relative volume,
+  // float (unknown counts as not met), news in the last 24 hours
+  function pillarsOf(s, c) {
+    const pre = etParts(Date.now()).min < 570, chg = (s.price / s.prev - 1) * 100, needChg = pre && c.preChg > 0 ? Math.max(c.minChg, c.preChg) : c.minChg, rv = engine.rvol(s) || 0;
+    const list = [
+      { k: 'price', ok: s.price >= c.minPrice && s.price <= c.maxPrice, t: `$${s.price}` },
+      { k: 'up', ok: chg >= needChg, t: `up ${chg.toFixed(0)}% (needs ${needChg}%)` },
+      { k: 'rv', ok: rv >= c.minRv, t: `rel vol ${rv.toFixed(1)}x (needs ${c.minRv}x)` },
+      { k: 'float', ok: !(c.maxFloat > 0) || (s.float != null && s.float <= c.maxFloat * 1e6), t: s.float != null ? `float ${(s.float / 1e6).toFixed(1)}M` : 'float unknown' },
+      { k: 'news', ok: !!(s.news && Date.now() - s.news.t < 24 * 3600e3), t: s.news && Date.now() - s.news.t < 24 * 3600e3 ? 'news today' : 'no news' },
+    ];
+    return { n: list.filter(x => x.ok).length, list };
+  }
   function candidates(c) {
+    if (c.pillars > 0 && c.universe !== 'watchlist') { // any N of the 5 pillars, from the top gainers in the price range
+      const g = gainerRanks(c), top = c.topGainers > 0 ? c.topGainers : 30;
+      return [...g.entries()].filter(([, r]) => r <= top).map(([sym]) => engine.S.get(sym)).filter(s => s && pillarsOf(s, c).n >= c.pillars);
+    }
     if (c.universe === 'watchlist') {
       const list = String(c.watchlist || '').toUpperCase().split(/[^A-Z.]+/).filter(Boolean);
       return list.map(sym => engine.S.get(sym)).filter(s => s && s.price && s.prev);
@@ -250,9 +269,9 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
       seenCross.set(s.sym, minute);
       // the setup is there: now the safety checks
       const skip = r => note(`${s.sym} ${d.said || 'crossed'} but skipped: ${r}`, 'skip');
-      if (c.maxFloat > 0 && s.float != null && s.float > c.maxFloat * 1e6) { skip(`float ${(s.float / 1e6).toFixed(1)}M is over ${c.maxFloat}M`); continue; }
+      if (!(c.pillars > 0) && c.maxFloat > 0 && s.float != null && s.float > c.maxFloat * 1e6) { skip(`float ${(s.float / 1e6).toFixed(1)}M is over ${c.maxFloat}M`); continue; }
       if (s.news && s.news.bad && Date.now() - s.news.t < 3 * 864e5) { skip('recent offering or dilution headline'); continue; }
-      if (c.needNews && !(s.news && Date.now() - s.news.t < 24 * 3600e3)) { skip('no news in the last 24 hours'); continue; }
+      if (!(c.pillars > 0) && c.needNews && !(s.news && Date.now() - s.news.t < 24 * 3600e3)) { skip('no news in the last 24 hours'); continue; }
       const now = summary();
       if (now.trades >= c.maxTrades) { skip(`already ${now.trades} trades today`); return; }
       if (c.oneTradePerStock && now.symbols.has(s.sym)) { skip('already traded it today'); continue; }
@@ -294,6 +313,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, ke
     const o = await call('POST', `${PAPER}/v2/orders`, body);
     if (s) {
       reasons[id] = { t: Date.now(), sym, ...d.why, price: s.price, prevClose: s.prev, chg: (s.price / s.prev - 1) * 100, rv: engine.rvol(s), float: s.float, hod: s.hod, vol: s.vol,
+        pillars: c.pillars > 0 ? pillarsOf(s, c).list.filter(x => x.ok).map(x => x.t).join(', ') : undefined,
         bid, ask, spread, limit: entry, stop, target, qty, risk: qty * dist, unit: d.unit, trail: c.trail, universe: c.universe, session: ses, fx: c.posGbp > 0 ? fx() : undefined,
         news: s.news ? { text: s.news.text, t: s.news.t, cat: s.news.cat, source: s.news.source } : null };
       saveReasons();
