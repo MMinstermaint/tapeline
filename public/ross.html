@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tapeline Ross Bot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23ff7a2f%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=Roboto+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3f0,#121416);--panel:light-dark(#ffffff,#1a1d20);--panel2:light-dark(#ecebe7,#202428);--line:light-dark(#d9d7d1,#2c3136);
+--ink:light-dark(#15171a,#e9e7e2);--mute:light-dark(#5f646b,#9aa0a6);--up:light-dark(#0f8a4a,#35c47a);--down:light-dark(#c4252c,#ef5b61);--sig:light-dark(#d8560f,#ff7a2f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Schibsted Grotesk",system-ui,sans-serif}
+.num,td.n{font-family:"Roboto Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+td.n,th.n{text-align:right}
+.wrap{max-width:1180px;margin:0 auto;padding-inline:16px}
+header{border-bottom:1px solid var(--line);background:var(--panel)}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding-block:10px}
+h1{margin:0;font-size:21px;letter-spacing:-.02em;font-weight:700;white-space:nowrap}
+h1 b{color:var(--sig)}
+.grow{flex:1}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 14px;cursor:pointer;min-height:36px}
+button:hover{border-color:var(--mute)}
+button.primary{background:var(--up);border-color:var(--up);color:#fff;font-weight:700}
+button.stop{background:var(--down);border-color:var(--down);color:#fff;font-weight:700;font-size:15px;padding:8px 18px}
+button:disabled{opacity:.5;cursor:default}
+select,input,textarea{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;min-height:34px}
+textarea{width:100%;min-height:60px;resize:vertical}
+.badge{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--panel2);color:var(--mute);white-space:nowrap;font-weight:600}
+.badge.on{background:color-mix(in srgb,var(--up) 20%,transparent);color:var(--up)}
+.badge.off{background:var(--panel2);color:var(--mute)}
+.badge.paper{background:color-mix(in srgb,var(--sig) 18%,transparent);color:var(--sig)}
+main{padding-block:14px 48px;display:grid;gap:14px}
+h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tile .k{font-size:12px;color:var(--mute)}
+.tile .v{font:600 22px/1.2 "Roboto Mono",monospace;margin-top:4px}
+.tile .s{font-size:12px;color:var(--mute);margin-top:2px}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.msg{padding:10px 14px;border-radius:8px;background:color-mix(in srgb,var(--down) 14%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:860px){.grid2{grid-template-columns:1fr}}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--mute);font-weight:500}
+tbody tr:last-child td{border-bottom:0}
+.log{max-height:360px;overflow:auto;font-size:13px}
+.log div{padding:4px 0;border-bottom:1px solid var(--line);display:flex;gap:10px}
+.log .t{color:var(--mute);font-family:"Roboto Mono",monospace;flex:none}
+.log .buy{color:var(--up)}.log .sell{color:var(--sig)}.log .err{color:var(--down)}.log .skip{color:var(--mute)}
+form .row{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 14px;margin-bottom:12px}
+form label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--mute)}
+form label input,form label select{color:var(--ink)}
+.opt{flex-direction:row!important;align-items:flex-start;gap:8px!important;color:var(--ink)!important;font-size:14px!important}
+.opt small{display:block;color:var(--mute);font-size:12.5px}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 12px}
+legend{font-size:12.5px;color:var(--mute);padding:0 4px}
+.help{color:var(--mute);font-size:12.5px;margin:0 0 10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:30px;padding:4px 12px}
+.seg button[aria-pressed=true]{background:var(--panel2);font-weight:700}
+.curve{height:200px;margin:12px 0}
+.curve svg{width:100%;height:100%;display:block}
+.perfHead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.perfHead h2{margin:0}
+.whyRow td{white-space:normal;background:var(--panel2)}
+.why{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 16px;padding:6px 2px;font-size:13px}
+.why div span{display:block;font-size:11.5px;color:var(--mute)}
+.why div b{font-family:"Roboto Mono",monospace;font-weight:600}
+.why .wide{grid-column:1/-1}
+tr.hasWhy{cursor:pointer}
+tr.hasWhy td:nth-child(2) b::after{content:" ▸";color:var(--mute);font-weight:400}
+tr.hasWhy.open td:nth-child(2) b::after{content:" ▾"}
+#toast{position:fixed;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9}
+.wnRules{list-style:none;padding:0;margin:0 0 12px;display:grid;gap:4px}.wnRules li{display:flex;gap:8px}.wnRules b{min-width:16px}.wnRules small{color:var(--mute)}
+</style>
+<header><div class="wrap">
+  <h1>Tape<b>line</b> Ross Bot</h1>
+  <span class="badge paper">PAPER MONEY</span>
+  <span class="badge off" id="state">Off</span>
+  <a href="/bot" style="font-size:13px;color:var(--mute)">9 EMA bot →</a>
+  <span class="grow"></span>
+  <button class="primary" id="startBtn">Start bot</button>
+  <button id="pauseBtn" title="No new trades. Open trades keep their stop.">Pause</button>
+  <button class="stop" id="stopBtn" title="Cancels this bot's orders and sells everything it holds, then switches it off">Stop and sell all</button>
+</div></header>
+<main class="wrap">
+  <div class="msg" id="warn" hidden></div>
+  <div class="tiles">
+    <div class="tile"><div class="k">P&amp;L today</div><div class="v" id="pnl">–</div><div class="s" id="pnlS"></div></div>
+    <div class="tile"><div class="k">Trades today</div><div class="v" id="trades">–</div><div class="s" id="tradesS"></div></div>
+    <div class="tile"><div class="k">Paper account</div><div class="v" id="equity">–</div><div class="s">Alpaca paper equity (shared with the 9 EMA bot)</div></div>
+    <div class="tile"><div class="k">New trades (UK)</div><div class="v" id="window">–</div><div class="s" id="mkt"></div></div>
+  </div>
+  <div class="card"><h2>Strategy: Ross Cameron micro pullback</h2>
+    <ol class="help" style="margin:0;padding-left:18px;color:var(--ink);font-size:13.5px;line-height:1.6">
+      <li><b>Stocks:</b> <span id="rStocks"></span></li>
+      <li><b>Entry (1 minute candles):</b> after a strong push up near the high of day, 1 to 3 candles pull back on lighter volume. It buys when price breaks the high of the last pullback candle (the first candle to make a new high), with MACD positive.</li>
+      <li><b>Stop:</b> just under the pullback low. Skipped if that's more than <span id="rStop"></span> cents away.</li>
+      <li><b>Exits:</b> sells half at 2:1 and moves the stop to breakeven, then trails the rest under the 1 minute 9 EMA. If it isn't at least half way to the target after <span id="rBail"></span> minutes, it sells (breakout or bail out).</li>
+      <li><b>Day:</b> <span id="rDay"></span></li>
+    </ol>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Holding now</h2><div class="tbl"><table><thead><tr><th>Stock</th><th class="n">Shares</th><th class="n">Price</th><th class="n">P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+    <div class="card"><h2>What the bot is doing</h2><div class="log" id="log"></div></div>
+  </div>
+  <section class="card" id="perf">
+    <div class="perfHead"><h2>Trades so far</h2><span class="grow"></span><span class="help" style="margin:0" id="pSum"></span></div>
+    <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Bought (UK)</th><th>Stock</th><th class="n">Shares</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">Stop</th><th>Closed by</th><th class="n">P&amp;L</th><th class="n">R</th></tr></thead><tbody id="pTrades"></tbody></table></div>
+  </section>
+  <section class="card" id="bt">
+    <div class="perfHead"><h2>Backtest: how would these rules have done?</h2><span class="grow"></span>
+      <label style="font-size:12.5px;color:var(--mute)">Past <select id="btDays"><option value="20">20 days</option><option value="60">60 days</option><option value="125">6 months</option><option value="250" selected>1 year (slow)</option></select></label>
+      <button class="primary" id="btRun" style="background:var(--sig);border-color:var(--sig)">Run backtest</button></div>
+    <p class="help">Replays the rules above on 1 minute candles, using only what was known at each minute (up %, relative volume, top 5 rank, news). £ results are for a £1,000 position a trade, with your daily limits (£100 or 3 losers, one trade at a time). Each fill pays 0.1% slippage. Float uses today's shares outstanding, as old float figures aren't available.</p>
+    <p id="btStatus" class="help" style="font-weight:600;color:var(--ink)"></p>
+    <div id="btOut" hidden>
+      <p id="btSum" style="margin:0 0 12px"></p>
+      <div class="tbl"><table><thead><tr><th>Test</th><th class="n">Trades</th><th class="n">Win rate</th><th class="n">Avg win</th><th class="n">Avg loss</th><th class="n">Avg per trade</th><th class="n">Profit factor</th><th class="n">Total (£1,000/trade)</th><th class="n">Worst drawdown</th><th class="n">Days stopped</th></tr></thead><tbody id="btVar"></tbody></table></div>
+      <div class="grid2" style="margin-top:14px">
+        <div><h2 style="font-size:14px">By month</h2><div class="tbl"><table><tbody id="btMonth"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By time of day</h2><div class="tbl"><table><tbody id="btTime"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By price</h2><div class="tbl"><table><tbody id="btPrice"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By stop size</h2><div class="tbl"><table><tbody id="btStop"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">By gainer rank</h2><div class="tbl"><table><tbody id="btRank"></tbody></table></div></div>
+        <div><h2 style="font-size:14px">How trades ended</h2><div class="tbl"><table><tbody id="btHow"></tbody></table></div></div>
+      </div>
+      <h2 style="font-size:14px;margin-top:14px">Trades with your rules</h2>
+      <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Day</th><th>Time (UK)</th><th>Stock</th><th class="n">Rank</th><th class="n">Up</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Target</th><th>Closed by</th><th class="n">Held</th><th class="n">R</th><th class="n">£</th></tr></thead><tbody id="btTrades"></tbody></table></div>
+    </div>
+  </section>
+  <form class="card" id="setForm">
+    <h2>Bot settings</h2>
+    <p class="help">Saved straight away when you press Save, even while the bot is running. Only this bot uses them.</p>
+    <div class="row">
+      <label>Position per trade (£)<input type="number" name="posGbp" min="10" step="50"></label>
+      <label>Stop for the day after losing (£)<input type="number" name="maxLossGbp" min="1" step="10"></label>
+      <label>…or after this many losing trades<input type="number" name="maxLosers" min="0" step="1"></label>
+      <label>Max trades a day<input type="number" name="maxTrades" min="1" step="1"></label>
+      <label>Trades open at once<input type="number" name="maxOpen" min="0" step="1"></label>
+      <label title="0 = today's rate, looked up automatically">$ per £ (0 = today's rate)<input type="number" name="fx" min="0" step="0.01"><small class="help" id="fxNow"></small></label>
+    </div>
+    <div class="row">
+      <label>Start new trades at (New York)<input type="time" id="startET" min="04:00" max="16:00"><small class="help" id="startUk"></small></label>
+      <label>Stop new trades at (New York)<input type="time" id="endET" min="04:00" max="16:00"><small class="help" id="endUk"></small></label>
+      <label>Sell everything at (New York)<input type="time" id="flatET" min="04:00" max="16:00"><small class="help" id="flatUk"></small></label>
+      <label>Bail out after (minutes, 0 = off)<input type="number" name="timeStopMins" min="0" step="1"></label>
+      <label>Max stop (cents)<input type="number" name="maxStopCents" min="1" step="1"></label>
+      <label>Target, times the risk<input type="number" name="targetR" min="1" step="0.5"></label>
+      <label>Skip if the spread is over (%)<input type="number" name="maxSpread" min="0" step="0.1"></label>
+    </div>
+    <div class="row">
+      <label>Price from ($)<input type="number" name="minPrice" min="0" step="0.5"></label>
+      <label>Price up to ($)<input type="number" name="maxPrice" min="0" step="1"></label>
+      <label>Up at least (%) today<input type="number" name="minChg" min="0" step="1"><small class="help">20%+ is always needed in pre-market</small></label>
+      <label>Relative volume at least (x)<input type="number" name="minRv" min="0" step="0.5"></label>
+      <label>Only the top N gainers<input type="number" name="topGainers" min="0" step="1"></label>
+      <label>Float under (millions, 0 = any)<input type="number" name="maxFloat" min="0" step="1"></label>
+      <label class="opt" style="align-self:end"><input type="checkbox" name="needNews"> Only stocks with news in the last 24 hours</label>
+    </div>
+    <p class="help">Pre-market (before 9:30 New York, 2:30pm UK) Alpaca only takes limit orders and won't trigger stops, so the bot watches the stop itself: keep Tapeline running (the web version always is). From 9:30 the stop sits with Alpaca. This bot and the 9 EMA bot share one paper account but never touch each other's trades.</p>
+    <button type="submit" class="primary" style="background:var(--sig);border-color:var(--sig)">Save settings</button>
+  </form>
+</main>
+<div id="toast"></div>
+<script>
+try{const t=localStorage.getItem('tl-theme')||'dark';if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>v==null||!isFinite(v)?'–':(v<0?'-':v>0?'+':'')+'$'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const gbp=v=>v==null||!isFinite(v)?'–':(v<0?'-':v>0?'+':'')+'£'+Math.abs(Math.round(v)).toLocaleString('en-GB');
+const cls=v=>v>0?'pos':v<0?'neg':'';
+const px=v=>v==null||v===''?'–':(+v<1?(+v).toFixed(4):(+v).toFixed(2));
+const uk=ms=>new Date(ms).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',3500)}
+const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const toMin=v=>{const [h,m]=String(v).split(':').map(Number);return h*60+m};
+function nyToUk(m){const d=new Date(),off=z=>new Date(d.toLocaleString('en-US',{timeZone:z}))-new Date(d.toLocaleString('en-US',{timeZone:'UTC'}));const diff=Math.round((off('Europe/London')-off('America/New_York'))/60000);return hm(((m+diff)%1440+1440)%1440)}
+const dayStr=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
+const NUMS=['posGbp','maxLossGbp','maxLosers','maxTrades','maxOpen','fx','timeStopMins','maxStopCents','targetR','maxSpread','minPrice','maxPrice','minChg','minRv','topGainers','maxFloat'];
+async function api(body){
+  const r=await fetch('/api/ross',body?{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:{'X-Tapeline':'1'}});
+  if(r.status===401){location.href='/login';return null}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Error '+r.status);return j;
+}
+let D=null,formFilled=false;
+function render(j){
+  if(!j)return;D=j;const c=j.settings,fx=j.fx||1.33;
+  $('state').textContent=c.on?'Running':'Off';$('state').className='badge '+(c.on?'on':'off');
+  $('startBtn').disabled=c.on;$('pauseBtn').disabled=!c.on;
+  const warn=j.why||j.error;$('warn').hidden=!warn;$('warn').textContent=warn||'';
+  $('pnl').textContent=gbp(j.pnl/fx);$('pnl').className='v '+cls(j.pnl);$('pnlS').textContent=`${money(j.pnl)} · stops for the day at -£${c.maxLossGbp}`;
+  $('trades').textContent=`${j.trades} / ${c.maxTrades}`;$('tradesS').textContent=`${j.losers??0} of ${c.maxLosers} losers allowed · £${c.posGbp} a trade`;
+  $('equity').textContent=j.equity!=null?'$'+j.equity.toLocaleString('en-US',{maximumFractionDigits:0}):'–';
+  $('window').textContent=`${nyToUk(c.startET)}–${nyToUk(c.endET)}`;$('mkt').textContent=({pre:'US pre-market',regular:'US market open',post:'US after-hours'}[j.session]||'US market closed')+` · sells all at ${nyToUk(c.flatET||j.flatAt)}`;
+  $('rStocks').textContent=`$${c.minPrice}–$${c.maxPrice}, up ${c.minChg}%+ today (20%+ in pre-market), relative volume ${c.minRv}x+, ${c.maxFloat?'float under '+c.maxFloat+'M':'any float'}${c.needNews?', news in the last 24 hours':''}, and one of the top ${c.topGainers||'?'} % gainers right now.`;
+  $('rStop').textContent=c.maxStopCents;$('rBail').textContent=c.timeStopMins;
+  $('rDay').textContent=`new trades ${nyToUk(c.startET)}–${nyToUk(c.endET)} UK (${hm(c.startET)}–${hm(c.endET)} New York), ${c.maxOpen||'any number of'} trade${c.maxOpen===1?'':'s'} open at a time, £${c.posGbp} a trade (at $${fx.toFixed(3)} per £${j.fxLive?', today\'s rate':''}). Stops for the day after £${c.maxLossGbp} lost or ${c.maxLosers} losing trades. Anything left is sold at ${nyToUk(c.flatET||j.flatAt)} UK.`;
+  $('fxNow').textContent=`Using $${fx.toFixed(3)} per £ now`;
+  $('rows').innerHTML=j.rows.length?j.rows.map(r=>`<tr><td><b>${esc(r.sym)}</b></td><td class="n">${r.held||'sold'}</td><td class="n">${r.held?px(r.price):'–'}</td><td class="n ${cls(r.pnl)}">${gbp(r.pnl/fx)}</td></tr>`).join(''):'<tr><td colspan="4" style="color:var(--mute)">Nothing today</td></tr>';
+  $('log').innerHTML=j.log.length?j.log.map(l=>`<div class="${esc(l.kind)}"><span class="t">${uk(l.t)}</span><span>${esc(l.msg)}</span></div>`).join(''):'<div class="skip">Nothing yet. When the bot is running it writes every trade, and every setup it skips, here.</div>';
+  if(!formFilled){fill(c);formFilled=true}
+}
+function fill(c){const f=$('setForm');for(const k of NUMS)f.elements[k].value=c[k]??0;f.elements.needNews.checked=!!c.needNews;$('startET').value=hm(c.startET);$('endET').value=hm(c.endET);$('flatET').value=hm(c.flatET||960);ukHint()}
+function ukHint(){for(const k of ['start','end','flat']){const v=$(k+'ET').value;$(k+'Uk').textContent=v?'= '+nyToUk(toMin(v))+' UK':''}}
+for(const k of ['start','end','flat'])$(k+'ET').oninput=ukHint;
+async function refresh(){try{render(await api())}catch(e){$('warn').hidden=false;$('warn').textContent='Can’t reach Tapeline: '+e.message}}
+async function act(action){try{render(await api({action}));toast(action==='on'?'Ross bot started (paper money)':action==='pause'?'Paused: no new trades':'Stopping: cancelling orders and selling')}catch(e){toast(e.message)}}
+$('startBtn').onclick=()=>act('on');$('pauseBtn').onclick=()=>act('pause');$('stopBtn').onclick=()=>act('stop');
+$('setForm').onsubmit=async e=>{e.preventDefault();const f=e.target,s={};for(const k of NUMS)s[k]=f.elements[k].value;s.needNews=f.elements.needNews.checked;
+  for(const k of ['start','end','flat'])if($(k+'ET').value)s[k+'ET']=toMin($(k+'ET').value);
+  try{render(await api({settings:s}));toast('Settings saved')}catch(err){toast(err.message)}};
+refresh();setInterval(refresh,3000);
+/* trades so far */
+async function loadPerf(){try{const r=await fetch('/api/ross/history',{headers:{'X-Tapeline':'1'}});const j=await r.json();if(!r.ok)return;const fx=(D&&D.fx)||1.33,T=(j.trades||[]).slice().sort((a,b)=>b.in-a.in),done=T.filter(t=>t.pnl!=null),tot=done.reduce((a,t)=>a+t.pnl,0),w=done.filter(t=>t.pnl>0).length;
+  $('pSum').innerHTML=done.length?`${done.length} closed, ${Math.round(w/done.length*100)}% won, <b class="${cls(tot)}">${gbp(tot/fx)}</b> (${money(tot)})`:'';
+  $('pTrades').innerHTML=T.length?T.map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${uk(t.in).slice(0,5)}</td><td><b>${esc(t.sym)}</b></td><td class="n">${t.qty}</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.exit)}</td><td class="n">${px(t.stop)}</td><td>${esc(t.how)}</td><td class="n ${cls(t.pnl)}">${t.pnl!=null?gbp(t.pnl/fx):'open'}</td><td class="n ${cls(t.r)}">${t.r!=null?(t.r>0?'+':'')+t.r.toFixed(2)+'R':'–'}</td></tr>`).join(''):'<tr><td colspan="10" style="color:var(--mute)">No trades yet</td></tr>'}catch(e){}}
+loadPerf();setInterval(loadPerf,60000);
+/* backtest */
+const R=v=>v==null||!isFinite(v)?'–':(v>0?'+':'')+v.toFixed(2)+'R';
+const PCT=v=>v==null?'–':Math.round(v*100)+'%';
+const rowsB=l=>l.map(b=>`<tr><td>${esc(b.label)}</td><td class="n">${b.n}</td><td class="n">${PCT(b.win)}</td><td class="n ${cls(b.avgR)}">${R(b.avgR)}</td><td class="n ${cls(b.gbp)}">${b.n?gbp(b.gbp):'–'}</td></tr>`).join('');
+function renderBt(j){
+  $('btRun').disabled=j.running;
+  $('btStatus').textContent=j.running?('Running… '+(j.progress||'')):j.error?('Backtest failed: '+j.error):'';
+  const r=j.result;$('btOut').hidden=!r;if(!r)return;
+  $('btVar').innerHTML=r.variants.map(v=>`<tr style="${v.main?'font-weight:700':''}"><td>${esc(v.name)}</td><td class="n">${v.n}</td><td class="n">${PCT(v.win)}</td><td class="n pos">${gbp(v.avgWin)}</td><td class="n neg">${gbp(v.avgLoss)}</td><td class="n ${cls(v.avgR)}">${R(v.avgR)}</td><td class="n">${v.pf!=null?v.pf.toFixed(2):'–'}</td><td class="n ${cls(v.gbp)}">${v.n?gbp(v.gbp):'–'}</td><td class="n neg">${gbp(v.maxDD)}</td><td class="n">${v.stopped}</td></tr>`).join('');
+  const m=r.variants.find(v=>v.main);
+  $('btSum').innerHTML=`${r.days} trading days (${esc(r.from)} to ${esc(r.to)}), ${r.stocks.toLocaleString('en-GB')} stock-days checked. Your rules: <b>${m.n} trades on ${m.days} days, ${PCT(m.win)} won, <span class="${cls(m.gbp)}">${gbp(m.gbp)}</span></b> at £1,000 a trade (${R(m.avgR)} a trade).`;
+  $('btMonth').innerHTML=rowsB(r.byMonth);$('btTime').innerHTML=rowsB(r.byTime);$('btPrice').innerHTML=rowsB(r.byPrice);$('btStop').innerHTML=rowsB(r.byStop);$('btRank').innerHTML=rowsB(r.byRank);
+  $('btHow').innerHTML=Object.entries(r.how).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<tr><td>${esc(k)}</td><td class="n">${n}</td></tr>`).join('');
+  $('btTrades').innerHTML=r.trades.length?r.trades.map(t=>`<tr><td>${dayStr(t.day)}</td><td class="num">${new Date(t.t).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'})}</td><td><b>${esc(t.sym)}</b></td><td class="n">#${t.rank}</td><td class="n">${t.chg.toFixed(0)}%</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.stop)}</td><td class="n">${px(t.target)}</td><td>${esc(t.how)}</td><td class="n">${t.mins}m</td><td class="n ${cls(t.r)}">${R(t.r)}</td><td class="n ${cls(t.gbp)}">${gbp(t.gbp)}</td></tr>`).join(''):'<tr><td colspan="12" style="color:var(--mute)">No trades</td></tr>';
+}
+async function btPoll(){try{const r=await fetch('/api/ross/backtest',{headers:{'X-Tapeline':'1'}});const j=await r.json();renderBt(j);if(j.running)setTimeout(btPoll,2000)}catch(e){}}
+$('btRun').onclick=async()=>{try{const r=await fetch('/api/ross/backtest',{method:'POST',headers:{'X-Tapeline':'1','Content-Type':'application/json'},body:JSON.stringify({days:+$('btDays').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');renderBt(j);setTimeout(btPoll,1500)}catch(e){toast(e.message)}};
+btPoll();
+</script>

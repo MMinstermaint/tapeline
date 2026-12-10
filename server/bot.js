@@ -8,10 +8,8 @@ const { etParts } = require('./engine');
 
 const PAPER = 'https://paper-api.alpaca.markets'; // never the live endpoint
 const DATA = 'https://data.alpaca.markets';
-const TAG = 'tlb-';   // client order id prefix for bot entries
-const XTAG = 'tlbx-'; // bot exits (Stop button, end of day, half at target)
-const STAG = 'tlbs-'; // a stop the bot moved up (breakeven or trailing)
-const isBot = id => id.startsWith(TAG) || id.startsWith(XTAG) || id.startsWith(STAG);
+// Order id prefixes (per bot, so two bots on one paper account never touch each other's orders).
+// The 9 EMA bot: tlb- entries, tlbx- exits (Stop button, end of day, half at target), tlbs- stops it moved up.
 // trailing trades carry their starting risk per share, target and mode in the order id,
 // so the bot can pick them up again after a restart: tlb-SYM-time-r0.25-t6.10-mh
 // pre-market / after-hours entries have -e- before the r part, and mode f = fixed target: tlb-SYM-time-e-r0.25-t6.10-mf
@@ -30,6 +28,16 @@ const DEFAULTS = {
   targetR: 0,                          // fixed target as a multiple of the risk (3 = 3:1); 0 = the strategy's own target          // candle size in minutes: 1 or 5
   stopAt: 'third',                     // where the stop goes: 'third' (video: 1/3 of the move under the cross), 'half', 'lod' (just under the low of day)
   trail: 'half',                       // 'off' (fixed target), 'half' (sell half at target, trail the rest), 'trail' (no target, trail it all)
+  // used by the Ross Cameron bot (off / unchanged for the 9 EMA bot):
+  posGbp: 0,                           // size each trade as a £ position (0 = size from the $ risk instead)
+  maxLossGbp: 0,                       // stop for the day after losing this many £ (0 = use the $ limit)
+  maxLosers: 0,                        // stop for the day after this many losing trades (0 = off)
+  maxOpen: 0,                          // most trades open at once (0 = no limit)
+  oneTradePerStock: true,              // only one trade a stock a day
+  maxStopPct: 8,                       // skip if the stop is more than this % under the entry
+  beAtR: 1,                            // move the stop to breakeven at this many R up (trailing modes)
+  flatET: 0,                           // sell everything at this New York minute (0 = 10 minutes before the session ends)
+  fx: 0,                               // US dollars per £ (0 = today's rate, looked up)
 };
 
 // --- candles and indicators, worked out the same way as Tapeline's 1 and 5 minute charts ---
@@ -94,18 +102,33 @@ const STRATEGIES = {
 };
 const etMin = ms => etParts(ms).min;
 
-function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) {
+function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir, key = 'bot', tag = 'tlb', defaults = DEFAULTS, strategies = STRATEGIES, api = '/api/bot', label = 'Bot', crossAlerts = true, tradesFile = 'bot-trades.json' }) {
+  const TAG = tag + '-', XTAG = tag + 'x-', STAG = tag + 's-';
+  const isBot = id => id.startsWith(TAG) || id.startsWith(XTAG) || id.startsWith(STAG);
+  const STRATEGIES = strategies, DEFAULTS = defaults;
   // why each trade was taken (the numbers at the moment of the cross), kept in bot-trades.json by order id
   const fs = require('fs'), path = require('path');
-  const whyFile = dataDir ? path.join(dataDir, 'bot-trades.json') : null;
+  const whyFile = dataDir ? path.join(dataDir, tradesFile) : null;
   let reasons = {};
   try { if (whyFile) reasons = JSON.parse(fs.readFileSync(whyFile, 'utf8')); } catch {}
   const saveReasons = () => { if (!whyFile) return; try { fs.writeFileSync(whyFile + '.tmp', JSON.stringify(reasons)); fs.renameSync(whyFile + '.tmp', whyFile); } catch (e) { log('Bot: could not save trade notes: ' + e.message); } };
   // the stop setting: the strategy's own stop (a third of the move), half the move, or just under the low of day
   const placeStop = (d, c) => { if (d.skip) return d; if (c.stopAt === 'lod' && d.why && d.why.low) d.stop = d.why.low * 0.998; else if (c.stopAt === 'half') d.stop = d.entry - d.unit / 2; return d; };
-  const cfg = () => { const s = getSettings(); s.bot = Object.assign({}, DEFAULTS, s.bot || {}); return s.bot; };
+  const cfg = () => { const s = getSettings(); s[key] = Object.assign({}, DEFAULTS, s[key] || {}); return s[key]; };
+  // £ -> $ for the £ settings: today's rate (looked up once an hour), or the one typed in Settings
+  const fxs = { rate: 1.33, at: 0, live: false };
+  async function fxRate() {
+    const c = cfg(); if (c.fx > 0) return c.fx;
+    if (Date.now() - fxs.at > 3600e3) {
+      fxs.at = Date.now();
+      try { const r = await fetch('https://api.frankfurter.dev/v1/latest?base=GBP&symbols=USD', { signal: AbortSignal.timeout(8000) }); const j = await r.json(); if (j && j.rates && j.rates.USD > 0.5) { fxs.rate = j.rates.USD; fxs.live = true; } } catch {}
+    }
+    return fxs.rate;
+  }
+  const fx = () => { const c = cfg(); return c.fx > 0 ? c.fx : fxs.rate; };
+  const lossLimit = c => c.maxLossGbp > 0 ? c.maxLossGbp * fx() : c.maxLoss;
   const logs = [];
-  const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log('Bot: ' + msg); };
+  const note = (msg, kind = 'info') => { logs.unshift({ t: Date.now(), msg, kind }); if (logs.length > 200) logs.pop(); log(label + ': ' + msg); };
   const st = { orders: [], positions: [], account: null, clock: null, error: '', at: 0, busy: new Set(), lastPnl: 0 };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -134,7 +157,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     return null;
   }
   // everything is sold 10 minutes before the last session the bot trades in ends (16:00, or 20:00 if it trades after-hours)
-  function flatAt(c = cfg()) { const d = cal.d; if (!d) return 950; return (c.endET > d.close ? d.post : d.close) - 10; }
+  function flatAt(c = cfg()) { const d = cal.d, end = d ? (c.endET > d.close ? d.post : d.close) - 10 : 950; return c.flatET > 0 ? Math.min(end, c.flatET) : end; }
 
   const H = () => { const s = getSettings(); return { 'APCA-API-KEY-ID': s.alpacaKey, 'APCA-API-SECRET-KEY': s.alpacaSecret, 'Content-Type': 'application/json' }; };
   async function call(method, url, body) {
@@ -210,7 +233,10 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     const { min } = etParts(Date.now()), ses = sessionNow(min);
     if (!ses || min < c.startET || min >= c.endET || min >= flatAt(c) - 5) return;
     const sum = summary();
-    if (sum.pnl <= -c.maxLoss || sum.trades >= c.maxTrades) return;
+    await fxRate();
+    if (sum.pnl <= -lossLimit(c) || sum.trades >= c.maxTrades) return;
+    if (c.maxOpen > 0 && sum.rows.filter(r => r.held > 0).length >= c.maxOpen) return;
+    if (c.maxLosers > 0 && (await losersToday()) >= c.maxLosers) return;
     const strat = STRATEGIES[c.strategy] || STRATEGIES.emaVwap;
     for (const s of candidates(c)) {
       if (st.busy.has(s.sym) || s.halted) continue;
@@ -223,13 +249,14 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       if (seenCross.get(s.sym) === minute) continue;
       seenCross.set(s.sym, minute);
       // the setup is there: now the safety checks
-      const skip = r => note(`${s.sym} crossed but skipped: ${r}`, 'skip');
+      const skip = r => note(`${s.sym} ${d.said || 'crossed'} but skipped: ${r}`, 'skip');
       if (c.maxFloat > 0 && s.float != null && s.float > c.maxFloat * 1e6) { skip(`float ${(s.float / 1e6).toFixed(1)}M is over ${c.maxFloat}M`); continue; }
       if (s.news && s.news.bad && Date.now() - s.news.t < 3 * 864e5) { skip('recent offering or dilution headline'); continue; }
       if (c.needNews && !(s.news && Date.now() - s.news.t < 24 * 3600e3)) { skip('no news in the last 24 hours'); continue; }
       const now = summary();
       if (now.trades >= c.maxTrades) { skip(`already ${now.trades} trades today`); return; }
-      if (now.symbols.has(s.sym)) { skip('already traded it today'); continue; }
+      if (c.oneTradePerStock && now.symbols.has(s.sym)) { skip('already traded it today'); continue; }
+      if (c.maxOpen > 0 && now.rows.filter(r => r.held > 0).length >= c.maxOpen) { skip(`already ${c.maxOpen} trade${c.maxOpen > 1 ? 's' : ''} open`); return; }
       if (st.positions.some(p => p.symbol === s.sym)) { skip('already holding it'); continue; }
       st.busy.add(s.sym);
       try { await enter(s.sym, d, c, s, ses); }
@@ -245,16 +272,17 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     const ext = ses !== 'regular';
     const q = await call('GET', `${DATA}/v2/stocks/${sym}/quotes/latest?feed=${getSettings().alpacaFeed === 'iex' ? 'iex' : 'sip'}`);
     const bid = +q.quote.bp, ask = +q.quote.ap;
-    if (!(bid > 0 && ask > 0)) return note(`${sym} crossed but skipped: no live quote`, 'skip');
+    const said = d.said || 'crossed';
+    if (!(bid > 0 && ask > 0)) return note(`${sym} ${said} but skipped: no live quote`, 'skip');
     const spread = (ask - bid) / ask * 100;
-    if (spread > c.maxSpread) return note(`${sym} crossed but skipped: spread ${spread.toFixed(1)}% is too wide`, 'skip');
+    if (spread > c.maxSpread) return note(`${sym} ${said} but skipped: spread ${spread.toFixed(1)}% is too wide`, 'skip');
     const entry = rnd(Math.max(ask, d.entry) * 1.002, 1); // a touch over the ask so it fills straight away
     const stop = rnd(Math.min(d.stop, entry - tick(entry)), -1), dist = entry - stop;
     // target: the strategy's own (one unit above the cross), or a reward:risk multiple of the distance to the stop
     const target = rnd(Math.max(c.targetR > 0 ? entry + c.targetR * dist : d.target, entry + 2 * tick(entry)), 1);
-    if (!(dist > 0) || dist / entry > 0.08) return note(`${sym} crossed but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
-    const qty = Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
-    if (qty < 1) return note(`${sym} crossed but skipped: risk too small for one share`, 'skip');
+    if (!(dist > 0) || dist / entry > c.maxStopPct / 100) return note(`${sym} ${said} but skipped: stop would be ${(dist / entry * 100).toFixed(1)}% away, too wide`, 'skip');
+    const qty = c.posGbp > 0 ? Math.floor(c.posGbp * fx() / entry) : Math.min(Math.floor(c.risk / dist), Math.floor(c.maxPos / entry));
+    if (qty < 1) return note(`${sym} ${said} but skipped: ${c.posGbp > 0 ? 'position too small for one share' : 'risk too small for one share'}`, 'skip');
     const trailing = c.trail === 'half' || c.trail === 'trail';
     const id = TAG + sym + '-' + Date.now() + (ext ? '-e' : '') + (trailing || ext ? `-r${+dist.toFixed(4)}-t${target}-m${{ half: 'h', trail: 't' }[c.trail] || 'f'}` : '');
     // fixed target: a bracket order (Alpaca holds the stop and the target). Trailing: the entry plus its stop only,
@@ -266,11 +294,11 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     const o = await call('POST', `${PAPER}/v2/orders`, body);
     if (s) {
       reasons[id] = { t: Date.now(), sym, ...d.why, price: s.price, prevClose: s.prev, chg: (s.price / s.prev - 1) * 100, rv: engine.rvol(s), float: s.float, hod: s.hod, vol: s.vol,
-        bid, ask, spread, limit: entry, stop, target, qty, risk: qty * dist, unit: d.unit, trail: c.trail, universe: c.universe, session: ses,
+        bid, ask, spread, limit: entry, stop, target, qty, risk: qty * dist, unit: d.unit, trail: c.trail, universe: c.universe, session: ses, fx: c.posGbp > 0 ? fx() : undefined,
         news: s.news ? { text: s.news.text, t: s.news.t, cat: s.news.cat, source: s.news.source } : null };
       saveReasons();
     }
-    note(`9 EMA crossed VWAP on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
+    note(`${d.buyNote || '9 EMA crossed VWAP'} on ${sym}: buying ${qty} at up to $${entry}, stop $${stop}, target $${target}${c.trail === 'half' ? ' (sell half there, trail the rest)' : c.trail === 'trail' ? ' (then trailing)' : ''} (${c.posGbp > 0 ? `£${Math.round(qty * entry / fx())} position, ` : ''}risk $${(qty * dist).toFixed(0)})${ext ? ` [${SESSION_NAME[ses]}: the bot holds the stop itself]` : ''}`, 'buy');
     st.orders.unshift(o);
     // an entry that hasn't filled in 20 seconds has missed the cross: cancel it
     setTimeout(async () => {
@@ -393,7 +421,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       const price = s && s.price ? s.price : +pos.current_price, entry = +o.filled_avg_price, held = +pos.qty, cur = sl ? +sl.stop_price : stopLevel(o);
       const halfDone = held < +o.filled_qty;
       let want = cur, why = '', qty = held;
-      if (price >= entry + mt.r) { const be = rnd(entry + tick(entry), 1); if (be > want) { want = be; why = 'breakeven'; } }
+      if (price >= entry + mt.r * (cfg().beAtR > 0 ? cfg().beAtR : 1)) { const be = rnd(entry + tick(entry), 1); if (be > want) { want = be; why = 'breakeven'; } }
       if (price >= mt.t) reached.add(o.id);
       if (reached.has(o.id) || halfDone) {
         // sell half at the target (first time only), keeping the stop on the rest
@@ -480,7 +508,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     engine.emit('xwatch', engine.xwatch);
   }
   let watching = false;
-  setInterval(() => { if (watching) return; watching = true; crossWatch().catch(() => {}).finally(() => { watching = false; }); }, 20e3);
+  if (crossAlerts) setInterval(() => { if (watching) return; watching = true; crossWatch().catch(() => {}).finally(() => { watching = false; }); }, 20e3);
 
   let scanning = false;
   setInterval(() => { if (scanning) return; scanning = true; scan().catch(e => note('Error: ' + e.message, 'err')).finally(() => { scanning = false; }); }, 2000);
@@ -495,7 +523,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     warned = false;
     await refresh();
     const sum = summary();
-    if (sum.pnl <= -c.maxLoss && st.lastPnl > -c.maxLoss) note(`Daily loss limit hit ($${(-sum.pnl).toFixed(0)}). No more trades today; open trades keep their stops.`, 'err');
+    if (sum.pnl <= -lossLimit(c) && st.lastPnl > -lossLimit(c)) note(`Daily loss limit hit ($${(-sum.pnl).toFixed(0)}). No more trades today; open trades keep their stops.`, 'err');
     st.lastPnl = sum.pnl;
     timeStops(c);
     if (!trailing) { trailing = true; trailStops().catch(e => note('Trailing stop error: ' + e.message, 'err')).finally(() => { trailing = false; }); }
@@ -513,8 +541,8 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
   // A trade = one bot entry (buy) and the sells that closed it the same day (its stop, its target,
   // or a bot exit: time stop, Stop button, end of day).
   let histCache = null;
-  async function history() {
-    if (histCache && Date.now() - histCache.at < 60e3) return histCache.data;
+  async function history(maxAge = 60e3) {
+    if (histCache && Date.now() - histCache.at < maxAge) return histCache.data;
     const all = [];
     let until = '';
     for (let page = 0; page < 20; page++) {
@@ -558,6 +586,12 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     });
     histCache = { at: Date.now(), data };
     return data;
+  }
+
+  // losing trades closed today (for the "stop after N losers" limit)
+  async function losersToday() {
+    const day = etDay(Date.now());
+    try { return (await history(15e3)).filter(t => t.day === day && t.pnl != null && t.pnl < 0).length; } catch { return 0; }
   }
 
   // --- "Why not?": check one stock against every rule, and replay today's candles to find each cross ---
@@ -620,7 +654,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
 
   let whyQueue = Promise.resolve();
   async function handle(req, res, p, readBody, json) {
-    if (p === '/api/bot/why') {
+    if (p === api + '/why') {
       if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
       const sym = String(new URL(req.url, 'http://x').searchParams.get('sym') || '').toUpperCase().replace(/[^A-Z.]/g, '').slice(0, 8);
       if (!sym) { json(res, 400, { error: 'Type a ticker' }); return true; }
@@ -628,13 +662,13 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
       try { json(res, 200, await run); } catch (err) { json(res, 500, { error: err.message }); }
       return true;
     }
-    if (p === '/api/bot/history') {
+    if (p === api + '/history') {
       if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
       if (!ready()) { json(res, 400, { error: why() }); return true; }
       try { json(res, 200, { trades: await history() }); } catch (e) { json(res, 502, { error: e.message }); }
       return true;
     }
-    if (p !== '/api/bot') return false;
+    if (p !== api) return false;
     if (req.headers['x-tapeline'] !== '1') { json(res, 403, { error: 'forbidden' }); return true; }
     if (req.method === 'POST') {
       let b; try { b = JSON.parse(await readBody(req)); } catch { json(res, 400, { error: 'bad request' }); return true; }
@@ -663,7 +697,7 @@ function startBot({ engine, getSettings, saveSettings, log, getBars, dataDir }) 
     }
     if (Date.now() - st.at > 3000) await refresh();
     const sum = summary();
-    json(res, 200, { settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
+    json(res, 200, { fx: fx(), fxLive: cfg().fx > 0 ? false : fxs.live, losers: cfg().maxLosers > 0 ? await losersToday() : null, lossLimit: lossLimit(cfg()), settings: cfg(), strategies: Object.fromEntries(Object.entries(STRATEGIES).map(([k, v]) => [k, { name: v.name, about: v.about }])),
       ready: !!ready(), why: why(), error: st.error, open: !!(st.clock && st.clock.is_open), session: sessionNow(), flatAt: flatAt(), equity: st.account ? +st.account.equity : null,
       pnl: sum.pnl, trades: sum.trades, rows: sum.rows,
       reasons: Object.fromEntries(st.orders.filter(o => reasons[o.client_order_id]).map(o => [o.client_order_id, reasons[o.client_order_id]])),
